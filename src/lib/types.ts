@@ -160,6 +160,9 @@ export interface Analysis {
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** النموذج الذي أنتج الرد (للعرض فقط؛ لا يُرسل للنموذج) */
+  model?: string;
+  provider?: "gemini" | "openrouter";
 }
 
 export interface EvidenceItem {

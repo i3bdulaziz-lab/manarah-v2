@@ -1,7 +1,8 @@
 // الرؤى الاستراتيجية المنظمة — مخرجات JSON مُتحقق منها، كل عنصر مرتبط بمؤشر محسوب.
 import { NextResponse } from "next/server";
 import { ANALYST_SYSTEM, dataBlock } from "@/lib/ai/context";
-import { AiError, dedupe, generateJson } from "@/lib/ai/gemini";
+import { AiError, dedupe } from "@/lib/ai/gemini";
+import { AllProvidersFailed, generateJsonAny } from "@/lib/ai/router";
 import { isAnalysis, readJson } from "@/lib/ai/request";
 import { INSIGHTS_SCHEMA, validateInsights } from "@/lib/ai/validate";
 import { envInt, guard } from "@/lib/ratelimit";
@@ -29,20 +30,21 @@ export async function POST(req: Request) {
 
   try {
     const result = await dedupe(`insights:${a.id}:${a.createdAt}`, () =>
-      generateJson(
+      generateJsonAny(
         {
           system: ANALYST_SYSTEM,
           contents: [{ role: "user", parts: [{ text: `${dataBlock(a, [])}\n\n${PROMPT}` }] }],
           generationConfig: { responseSchema: INSIGHTS_SCHEMA, temperature: 0.25 },
         },
-        req.signal
+        req.signal,
+        JSON.stringify(INSIGHTS_SCHEMA)
       )
     );
     const insights = validateInsights(result.data, keys);
     if (!insights) return NextResponse.json({ ok: false, status: status("unknown", { code: "INVALID_STRUCTURE" }) });
-    return NextResponse.json({ ok: true, model: result.model, insights, generatedAt: new Date().toISOString() });
+    return NextResponse.json({ ok: true, model: result.model, provider: result.provider, insights, generatedAt: new Date().toISOString() });
   } catch (e) {
-    const st = e instanceof AiError ? e.status : status("unknown");
-    return NextResponse.json({ ok: false, status: st });
+    const st = e instanceof AllProvidersFailed || e instanceof AiError ? e.status : status("unknown");
+    return NextResponse.json({ ok: false, status: st, failures: e instanceof AllProvidersFailed ? e.failures : undefined });
   }
 }

@@ -7,6 +7,7 @@ import { activityById } from "@/lib/activities";
 import { cityById } from "@/lib/cities";
 import { setService } from "@/lib/connection";
 import { buildAnalysis, retrieve } from "@/lib/retrieval";
+import { reportAiFailures, reportAiSuccess, type ProviderFailure } from "@/lib/aiStatus";
 import { STATE_TEXT, classifyFetchError, status } from "@/lib/status";
 import type { Analysis, ChatMessage, LatLng, ProviderId, ServiceStatus, StrategicInsights } from "@/lib/types";
 import AnalystDrawer from "./AnalystDrawer";
@@ -81,6 +82,7 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
         const g = !!env.GOOGLE_MAPS_API_KEY?.present;
         setServerGoogle(g);
         if (!env.GEMINI_API_KEY?.present) setService("gemini", status("not_configured", { code: "GEMINI_API_KEY" }));
+        if (!env.OPENROUTER_API_KEY?.present) setService("openrouter", status("not_configured", { code: "OPENROUTER_API_KEY" }));
       })
       .catch((e) => setService("internet", classifyFetchError(e)));
     return () => {
@@ -93,9 +95,14 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
     setProbing(true);
     try {
       const r = await fetch("/api/health?probe=1", { cache: "no-store" });
-      const j = (await r.json()) as { ok?: boolean; status?: ServiceStatus; probes?: { gemini: { status: ServiceStatus }; placesServer: ServiceStatus; osm: ServiceStatus } };
+      const j = (await r.json()) as {
+        ok?: boolean;
+        status?: ServiceStatus;
+        probes?: { gemini: { status: ServiceStatus }; openrouter?: { status: ServiceStatus; freeModels?: number }; placesServer: ServiceStatus; osm: ServiceStatus };
+      };
       if (j.probes) {
         setService("gemini", j.probes.gemini.status);
+        if (j.probes.openrouter) setService("openrouter", j.probes.openrouter.status);
         if (serverGoogle) setService("places", j.probes.placesServer, { provider: "Google Places API (New) — الخادم" });
         setService("osm", j.probes.osm);
       } else if (j.status) setService("internet", j.status);
@@ -152,13 +159,21 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
     setService("gemini", "loading");
     try {
       const r = await fetch("/api/ai/insights", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: a }) });
-      const j = (await r.json().catch(() => null)) as { ok: boolean; insights?: StrategicInsights; generatedAt?: string; status?: ServiceStatus } | null;
+      const j = (await r.json().catch(() => null)) as {
+        ok: boolean;
+        insights?: StrategicInsights;
+        generatedAt?: string;
+        status?: ServiceStatus;
+        model?: string;
+        provider?: "gemini" | "openrouter";
+        failures?: ProviderFailure[];
+      } | null;
       if (j?.ok && j.insights) {
-        setService("gemini", "ok");
+        reportAiSuccess(j.provider ?? "gemini", j.model ?? "", j.failures);
         setInsights((s) => ({ ...s, [a.id]: { status: "ok", data: j.insights, generatedAt: j.generatedAt } }));
       } else {
         const st = j?.status ?? status(r.status === 429 ? "rate_limited" : "outage", { code: `HTTP ${r.status}` });
-        setService("gemini", st);
+        reportAiFailures(j?.failures, st);
         setInsights((s) => ({ ...s, [a.id]: { status: "error", error: st } }));
       }
     } catch (e) {

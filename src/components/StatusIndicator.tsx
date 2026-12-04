@@ -16,7 +16,7 @@ export default function StatusIndicator({ onProbe, probing }: { onProbe: () => v
     return () => document.removeEventListener("mousedown", h);
   }, []);
 
-  const core = services.filter((s) => ["internet", "maps", "places", "osm", "gemini"].includes(s.id));
+  const core = services.filter((s) => ["internet", "maps", "places", "osm", "gemini", "openrouter"].includes(s.id));
   const bad = core.filter((s) => stateTone(s.status.state) === "bad").length;
   const ok = core.filter((s) => s.status.state === "ok" || s.status.state === "empty").length;
   const summary = bad ? `${bad} خدمة متعذرة` : ok ? `${ok} خدمات متصلة` : "لم يتم التحقق بعد";
@@ -57,6 +57,13 @@ export default function StatusIndicator({ onProbe, probing }: { onProbe: () => v
                   </div>
                 </div>
                 {s.note && <div className="mt-1 text-[11px] leading-relaxed text-mute">{s.note}</div>}
+                {(s.id === "gemini" || s.id === "openrouter") && s.status.code && stateTone(s.status.state) === "ok" && (
+                  <div className="mt-1 text-[10.5px] leading-relaxed text-mute" dir="auto">
+                    {/\/|gemini-/.test(s.status.code) ? "النموذج المستخدم: " : ""}
+                    <span className="num text-ink">{s.status.code}</span>
+                    {s.status.detail && <div className="text-dim">{s.status.detail}</div>}
+                  </div>
+                )}
                 {s.status.code && stateTone(s.status.state) !== "ok" && (
                   <div className="mono mt-1 space-y-0.5 text-[10px] leading-relaxed text-dim" dir="auto">
                     <div>{s.status.code}</div>

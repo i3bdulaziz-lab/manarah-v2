@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { status } from "./status";
 import type { ServiceState, ServiceStatus } from "./types";
 
-export type ServiceId = "internet" | "maps" | "places" | "geocoding" | "osm" | "routes" | "gemini";
+export type ServiceId = "internet" | "maps" | "places" | "geocoding" | "osm" | "routes" | "gemini" | "openrouter";
 
 export interface ServiceEntry {
   id: ServiceId;
@@ -29,7 +29,8 @@ const initial: Record<ServiceId, ServiceEntry> = {
     lastSuccess: null,
     note: "غير مفعّل: لا توجد وجهة مرجعية موثقة لحساب زمن الوصول، والمسافات المعروضة مستقيمة.",
   },
-  gemini: { id: "gemini", label: "المحلل الاستراتيجي", provider: "Gemini API", status: status("idle"), lastSuccess: null },
+  gemini: { id: "gemini", label: "المحلل الاستراتيجي", provider: "Gemini API — المزود الأساسي", status: status("idle"), lastSuccess: null },
+  openrouter: { id: "openrouter", label: "المحلل الاحتياطي", provider: "OpenRouter — نماذج مجانية فقط", status: status("idle"), lastSuccess: null },
 };
 
 let state = initial;

@@ -122,7 +122,7 @@ const backoff = (attempt: number) => Math.min(6000, 700 * 2 ** attempt) * (0.6 +
  * يجرّب النماذج بالترتيب. `call` يُنفّذ طلبًا واحدًا لنموذج ويعيد Response.
  * يعيد أول استجابة ناجحة (ok) مع اسم النموذج.
  */
-async function resilient(call: (model: string, signal: AbortSignal) => Promise<Response>, outer?: AbortSignal) {
+async function resilient(call: (model: string, signal: AbortSignal) => Promise<Response>, outer?: AbortSignal, budgetMs = LIMITS.totalBudgetMs) {
   if (!geminiKey()) throw new AiError(status("not_configured", { code: "GEMINI_API_KEY" }), []);
   if (credentialFailure && credentialFailure.until > Date.now()) throw new AiError(credentialFailure.status, []);
   const started = Date.now();
@@ -135,7 +135,7 @@ async function resilient(call: (model: string, signal: AbortSignal) => Promise<R
       continue;
     }
     for (let attempt = 0; attempt <= LIMITS.maxRetriesPerModel; attempt++) {
-      const remaining = LIMITS.totalBudgetMs - (Date.now() - started);
+      const remaining = budgetMs - (Date.now() - started);
       if (remaining < 3000) throw new AiError(status("timeout", { code: "TOTAL_BUDGET" }), attempts);
       const ctrl = new AbortController();
       const onAbort = () => ctrl.abort();
@@ -197,7 +197,7 @@ const body = (r: GenRequest) =>
   JSON.stringify({ systemInstruction: { parts: [{ text: r.system }] }, contents: r.contents, generationConfig: { temperature: 0.3, ...r.generationConfig } });
 
 /** توليد JSON منظم (للرؤى الاستراتيجية) */
-export async function generateJson(r: GenRequest, signal?: AbortSignal): Promise<{ data: unknown; model: string }> {
+export async function generateJson(r: GenRequest, signal?: AbortSignal, budgetMs?: number): Promise<{ data: unknown; model: string }> {
   const { res, model } = await resilient(
     (m, s) =>
       fetch(`${API}/models/${encodeURIComponent(m)}:generateContent`, {
@@ -207,7 +207,8 @@ export async function generateJson(r: GenRequest, signal?: AbortSignal): Promise
         cache: "no-store",
         signal: s,
       }),
-    signal
+    signal,
+    budgetMs
   );
   const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[] };
   const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
@@ -219,7 +220,7 @@ export async function generateJson(r: GenRequest, signal?: AbortSignal): Promise
 }
 
 /** بث نصي (للمحلل الاستراتيجي): إعادة المحاولة والتبديل تتم قبل وصول أول جزء فقط */
-export async function streamText(r: GenRequest, signal?: AbortSignal) {
+export async function streamText(r: GenRequest, signal?: AbortSignal, budgetMs?: number) {
   const { res, model } = await resilient(
     (m, s) =>
       fetch(`${API}/models/${encodeURIComponent(m)}:streamGenerateContent?alt=sse`, {
@@ -229,7 +230,8 @@ export async function streamText(r: GenRequest, signal?: AbortSignal) {
         cache: "no-store",
         signal: s,
       }),
-    signal
+    signal,
+    budgetMs
   );
   const info = { finishReason: "", blockReason: "", chunks: 0 };
   async function* chunks() {
@@ -320,6 +322,7 @@ export async function testGemini(signal?: AbortSignal) {
   const list = await listModels(true);
   const free = list.models.filter(isFreeTierCandidate);
   const base = {
+    provider: "gemini" as const,
     configured: !!geminiKey(),
     primary: primaryModel(),
     primaryListed: list.models.length ? list.models.includes(primaryModel()) : null,

@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import { ArrowUp, RotateCcw, Square, X } from "lucide-react";
 import { Component, type ReactNode } from "react";
 import { setService } from "@/lib/connection";
+import { aiBlock, clearAiBlock, noteAiFailure, reportAiFailures, reportAiSuccess, type AiProvider, type ProviderFailure } from "@/lib/aiStatus";
 import { STATE_TEXT, classifyFetchError, status } from "@/lib/status";
 import type { Analysis, ChatMessage, ServiceStatus } from "@/lib/types";
 
@@ -35,8 +36,8 @@ export default function AnalystDrawer({
   const [error, setError] = useState<ServiceStatus | null>(null);
   const [lastQ, setLastQ] = useState("");
   const [model, setModel] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [test, setTest] = useState<GeminiTest | null>(null);
+  const [testing, setTesting] = useState<AiProvider | null>(null);
+  const [tests, setTests] = useState<Partial<Record<AiProvider, ProviderTest>>>({});
   const ctrl = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -52,8 +53,14 @@ export default function AnalystDrawer({
   const send = async (text: string) => {
     const q = text.trim().slice(0, 1000);
     if (!q || streaming) return;
+    // كل المزودين موقوفون (حصة/معدل) ⇒ لا نرسل طلبًا سيُرفض؛ نعرض موعد الاستئناف
+    const blocked = aiBlock();
+    if (blocked) {
+      setError(status(blocked.status.state, { code: `${blocked.status.code ?? blocked.status.state} — لم يُرسل الطلب`, detail: `${blocked.status.detail ?? ""} يُستأنف الإرسال تلقائيًا الساعة ${hhmm(blocked.until)}.`.trim(), retryAfterSec: Math.ceil((blocked.until - Date.now()) / 1000) }));
+      return;
+    }
     setError(null);
-    setTest(null);
+    setTests({});
     setInput("");
     setLastQ(q);
     const base: ChatMessage[] = [...messages, { role: "user", content: q }];
@@ -64,6 +71,7 @@ export default function AnalystDrawer({
     ctrl.current = c;
     let acc = "";
     let done = false;
+    let used = null as { provider: AiProvider; model: string; fallbackFrom: ProviderFailure[] } | null;
     try {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
@@ -88,18 +96,22 @@ export default function AnalystDrawer({
       const handle = (raw: string) => {
         const ln = raw.trim();
         if (!ln) return;
-        let ev: { t: string; text?: string; status?: ServiceStatus; model?: string };
+        let ev: { t: string; text?: string; status?: ServiceStatus; model?: string; provider?: AiProvider; fallbackFrom?: ProviderFailure[]; failures?: ProviderFailure[] };
         try {
           ev = JSON.parse(ln);
         } catch {
           return; // سطر تالف لا يُسقط المحادثة
         }
-        if (ev.t === "meta" && ev.model) setModel(ev.model);
-        else if (ev.t === "delta" && ev.text) {
+        if (ev.t === "meta" && ev.model) {
+          used = { provider: ev.provider ?? "gemini", model: ev.model, fallbackFrom: ev.fallbackFrom ?? [] };
+          setModel(ev.model);
+        } else if (ev.t === "delta" && ev.text) {
           acc += ev.text;
-          setMessages([...base, { role: "assistant", content: acc }]);
-        } else if (ev.t === "done") done = true;
-        else if (ev.t === "error") throw Object.assign(new Error("ai"), { st: ev.status ?? status("unknown") });
+          setMessages([...base, { role: "assistant", content: acc, model: used?.model, provider: used?.provider }]);
+        } else if (ev.t === "done") {
+          done = true;
+          if (used && ev.model) used.model = ev.model; // النموذج الفعلي الذي خدم الطلب
+        } else if (ev.t === "error") throw Object.assign(new Error("ai"), { st: ev.status ?? status("unknown"), failures: ev.failures });
       };
       for (;;) {
         const { value, done: eof } = await reader.read();
@@ -117,38 +129,53 @@ export default function AnalystDrawer({
         throw Object.assign(new Error("cut"), {
           st: status("timeout", { code: "STREAM_INTERRUPTED", detail: acc ? "انقطع البث قبل اكتمال الرد؛ عُرض الجزء الذي وصل." : "انقطع الاتصال قبل وصول أي رد (قد تكون مهلة الخادم انتهت)." }),
         });
-      setService("gemini", "ok");
+      if (used) {
+        reportAiSuccess(used.provider, used.model, used.fallbackFrom);
+        setModel(used.model);
+        setMessages([...base, { role: "assistant", content: acc, model: used.model, provider: used.provider }]);
+      }
     } catch (e) {
       const aborted = c.signal.aborted;
       const st: ServiceStatus = aborted ? status("idle", { code: "CANCELLED" }) : ((e as { st?: ServiceStatus }).st ?? classifyFetchError(e));
       if (!aborted) {
+        const failures = (e as { failures?: ProviderFailure[] }).failures;
         setError(st);
-        setService("gemini", st);
+        reportAiFailures(failures, st);
+        noteAiFailure(st, failures);
       }
       // لا نترك ردًا فارغًا في السجل
-      setMessages(acc ? [...base, { role: "assistant", content: acc + (aborted ? "\n\n_(أُوقف الرد)_" : "") }] : base);
+      setMessages(acc ? [...base, { role: "assistant", content: acc + (aborted ? "\n\n_(أُوقف الرد)_" : ""), model: used?.model, provider: used?.provider }] : base);
     } finally {
       setStreaming(false);
       ctrl.current = null;
     }
   };
 
-  const runTest = async () => {
-    setTesting(true);
-    setTest(null);
+  const runTest = async (provider: AiProvider) => {
+    setTesting(provider);
+    setTests((t) => ({ ...t, [provider]: undefined }));
+    let r: ProviderTest;
     try {
-      const res = await fetch("/api/ai/test", { cache: "no-store" });
-      const j = (await res.json().catch(() => null)) as GeminiTest | { status?: ServiceStatus } | null;
-      if (j && "configured" in j) {
-        setTest(j);
-        setService("gemini", j.ok ? status("ok", { code: j.model }) : j.status);
-      } else setTest({ ok: false, status: (j as { status?: ServiceStatus } | null)?.status ?? status("outage", { code: `HTTP ${res.status}` }) });
+      const res = await fetch(`/api/ai/test?provider=${provider}`, { cache: "no-store" });
+      const j = (await res.json().catch(() => null)) as ProviderTest | { status?: ServiceStatus } | null;
+      r = j && "configured" in j ? j : { provider, ok: false, status: (j as { status?: ServiceStatus } | null)?.status ?? status("outage", { code: `HTTP ${res.status}` }) };
     } catch (e) {
-      setTest({ ok: false, status: classifyFetchError(e) });
-    } finally {
-      setTesting(false);
+      r = { provider, ok: false, status: classifyFetchError(e) };
     }
+    setTests((t) => ({ ...t, [provider]: r }));
+    if (r.ok) {
+      setService(provider, status("ok", { code: r.model }));
+      clearAiBlock(); // مزود واحد على الأقل يعمل ⇒ يُسمح بالإرسال
+    } else setService(provider, r.status);
+    setTesting(null);
   };
+
+  const testButtons = (cls: string) =>
+    (["gemini", "openrouter"] as const).map((p) => (
+      <button key={p} type="button" onClick={() => runTest(p)} disabled={!!testing || streaming} className={cls}>
+        {testing === p ? "جارٍ الاختبار…" : `اختبار ${p === "gemini" ? "Gemini" : "OpenRouter"}`}
+      </button>
+    ));
 
   return (
     <aside className="no-print flex h-full w-full flex-col border-s border-line bg-track" aria-label="المحلل الاستراتيجي">
@@ -163,7 +190,7 @@ export default function AnalystDrawer({
               ctrl.current?.abort();
               setMessages([]);
               setError(null);
-              setTest(null);
+              setTests({});
             }}
             disabled={!messages.length}
             className="flex items-center gap-1 px-2 py-1 text-[12px] text-mute hover:text-ink disabled:opacity-40"
@@ -207,6 +234,12 @@ export default function AnalystDrawer({
                 ) : (
                   <span className="text-mute">جارٍ التحليل…</span>
                 )}
+                {m.content && m.model && (
+                  <div className="num mt-1 text-[10.5px] text-dim">
+                    {m.model}
+                    {m.provider === "openrouter" ? " · عبر OpenRouter (احتياطي مجاني)" : ""}
+                  </div>
+                )}
               </div>
             )
           )
@@ -223,13 +256,14 @@ export default function AnalystDrawer({
                   إعادة إرسال السؤال
                 </button>
               )}
-              <button onClick={runTest} disabled={testing} className="text-blue hover:underline disabled:opacity-40">
-                {testing ? "جارٍ اختبار الاتصال…" : "اختبار الاتصال بـ Gemini"}
-              </button>
+              {testButtons("text-blue hover:underline disabled:opacity-40")}
             </div>
           </div>
         )}
-        {test && <TestResult t={test} />}
+        {(["gemini", "openrouter"] as const).map((p) => {
+          const t = tests[p];
+          return t ? <TestResult key={p} t={t} /> : null;
+        })}
         <div ref={end} />
       </div>
 
@@ -268,9 +302,7 @@ export default function AnalystDrawer({
         </div>
         <div className="mt-1.5 flex items-start justify-between gap-3 text-[10.5px] text-dim">
           <p>إجابات آلية من بيانات الجلسة؛ تحقّق منها قبل القرار. لا تُرسَل بيانات شخصية.{model ? <span className="num"> · {model}</span> : null}</p>
-          <button type="button" onClick={runTest} disabled={testing || streaming} className="shrink-0 hover:text-blue disabled:opacity-40">
-            {testing ? "جارٍ الاختبار…" : "اختبار الاتصال"}
-          </button>
+          <span className="flex shrink-0 gap-2">{testButtons("hover:text-blue disabled:opacity-40")}</span>
         </div>
       </form>
     </aside>
@@ -278,14 +310,19 @@ export default function AnalystDrawer({
 }
 
 /* ------------------------------ اختبار الاتصال ------------------------------ */
-interface GeminiTest {
+interface ProviderTest {
+  provider: AiProvider;
   ok: boolean;
   status: ServiceStatus;
   configured?: boolean;
   primary?: string;
   primaryListed?: boolean | null;
   modelsStatus?: ServiceStatus;
+  keyStatus?: ServiceStatus;
+  freeTier?: boolean | null;
   freeTierModels?: string[];
+  chineseModels?: string[];
+  totalFree?: number;
   chain?: string[];
   model?: string;
   reply?: string;
@@ -294,7 +331,10 @@ interface GeminiTest {
   totalMs?: number;
 }
 
-function TestResult({ t }: { t: GeminiTest }) {
+const hhmm = (t: number) => new Date(t).toLocaleTimeString("ar-SA-u-nu-latn", { hour: "2-digit", minute: "2-digit" });
+
+function TestResult({ t }: { t: ProviderTest }) {
+  const name = t.provider === "openrouter" ? "OpenRouter" : "Gemini";
   const row = (k: string, v: ReactNode) => (
     <div className="flex gap-2">
       <span className="w-28 shrink-0 text-dim">{k}</span>
@@ -303,11 +343,18 @@ function TestResult({ t }: { t: GeminiTest }) {
   );
   return (
     <div className={`space-y-1 border-s-2 ${t.ok ? "border-blue" : "border-red"} bg-s1 px-3 py-2 text-[11.5px]`}>
-      <div className="text-[12.5px] font-bold">{t.ok ? "الاتصال بـ Gemini يعمل" : `فشل اختبار Gemini: ${STATE_TEXT[t.status.state]}`}</div>
-      {t.configured === false && row("المفتاح", "GEMINI_API_KEY غير موجود في إعدادات الخادم")}
+      <div className="text-[12.5px] font-bold">{t.ok ? `الاتصال بـ ${name} يعمل` : `فشل اختبار ${name}: ${STATE_TEXT[t.status.state]}`}</div>
+      {t.configured === false && row("المفتاح", `${t.provider === "openrouter" ? "OPENROUTER_API_KEY" : "GEMINI_API_KEY"} غير موجود في إعدادات الخادم`)}
+      {t.keyStatus && t.keyStatus.state !== "ok" && row("المفتاح", `${STATE_TEXT[t.keyStatus.state]} ${t.keyStatus.code ?? ""}`)}
+      {t.freeTier != null && row("نوع الحساب", t.freeTier ? "مجاني (لم يُشحن رصيد)" : "به رصيد مشحون — تبقى منارة على النماذج المجانية فقط")}
       {t.primary && row("النموذج الأساسي", <span className="num">{t.primary}{t.primaryListed === false ? " — غير متاح لهذا المفتاح" : ""}</span>)}
       {t.modelsStatus && t.modelsStatus.state !== "ok" && row("قائمة النماذج", `${STATE_TEXT[t.modelsStatus.state]} ${t.modelsStatus.code ?? ""}`)}
-      {t.freeTierModels && row("نماذج Flash المتاحة", t.freeTierModels.length ? <span className="num">{t.freeTierModels.join("، ")}</span> : "لا يوجد")}
+      {t.freeTierModels &&
+        row(
+          t.provider === "openrouter" ? `النماذج المجانية${t.totalFree != null ? ` (${t.totalFree})` : ""}` : "نماذج Flash المتاحة",
+          t.freeTierModels.length ? <span className="num">{t.freeTierModels.join("، ")}</span> : "لا يوجد"
+        )}
+      {t.chineseModels && row("صينية مجانية", t.chineseModels.length ? <span className="num">{t.chineseModels.join("، ")}</span> : "غير متوفرة حاليًا")}
       {t.chain && row("ترتيب الاستخدام", <span className="num">{t.chain.join(" ← ")}</span>)}
       {t.ok && row("النموذج المستجيب", <span className="num">{t.model}</span>)}
       {t.ok && row("البث", <span className="num">{t.streamChunks} جزء · أول رد {t.firstByteMs}ms · الإجمالي {t.totalMs}ms</span>)}

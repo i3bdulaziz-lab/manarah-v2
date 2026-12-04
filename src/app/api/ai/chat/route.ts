@@ -1,6 +1,8 @@
-// المحلل الاستراتيجي: بث NDJSON — {t:"meta"} ثم {t:"delta"} ثم {t:"done"} أو {t:"error"}.
+// المحلل الاستراتيجي: بث NDJSON — {t:"meta", provider, model, fallbackFrom} ثم {t:"delta"} ثم {t:"done"} أو {t:"error"}.
+// Gemini أساسي، وOpenRouter (نماذج مجانية فقط) احتياطي تلقائي بنفس السياق والمحادثة.
 import { ANALYST_SYSTEM, dataBlock } from "@/lib/ai/context";
-import { AiError, attemptsSummary, streamText } from "@/lib/ai/gemini";
+import { AiError } from "@/lib/ai/gemini";
+import { AllProvidersFailed, streamChat } from "@/lib/ai/router";
 import { isAnalysis, readJson } from "@/lib/ai/request";
 import { envInt, guard } from "@/lib/ratelimit";
 import { status } from "@/lib/status";
@@ -36,15 +38,15 @@ export async function POST(req: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        const { model, chunks } = await streamText({ system: ANALYST_SYSTEM, contents }, req.signal);
-        controller.enqueue(line({ t: "meta", model }));
-        for await (const c of chunks) controller.enqueue(line({ t: "delta", text: c }));
-        controller.enqueue(line({ t: "done" }));
+        const s = await streamChat({ system: ANALYST_SYSTEM, contents }, req.signal);
+        controller.enqueue(line({ t: "meta", provider: s.provider, model: s.model, fallbackFrom: s.failures }));
+        for await (const c of s.chunks) controller.enqueue(line({ t: "delta", text: c }));
+        const served = s.info().servedModel;
+        controller.enqueue(line({ t: "done", provider: s.provider, model: served || s.model }));
       } catch (e) {
-        let st = e instanceof AiError ? e.status : status("unknown", { code: (e as Error)?.name || "SERVER_ERROR" });
-        if (e instanceof AiError && e.attempts.length) st = { ...st, detail: [st.detail, `المحاولات: ${attemptsSummary(e.attempts)}`].filter(Boolean).join(" — ") };
+        const st = e instanceof AllProvidersFailed || e instanceof AiError ? e.status : status("unknown", { code: (e as Error)?.name || "SERVER_ERROR" });
         try {
-          controller.enqueue(line({ t: "error", status: st }));
+          controller.enqueue(line({ t: "error", status: st, failures: e instanceof AllProvidersFailed ? e.failures : undefined }));
         } catch {}
       }
       try {

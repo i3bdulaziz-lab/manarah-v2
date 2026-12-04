@@ -17,7 +17,7 @@ interface Props {
 
 export default function TopBar(p: Props) {
   return (
-    <header className="no-print relative z-30 flex h-[52px] shrink-0 items-stretch border-b border-line bg-track">
+    <header className="no-print relative z-40 flex h-[52px] shrink-0 items-stretch border-b border-line bg-track">
       <div className="flex items-center border-e border-line px-4 max-md:px-2.5">
         <Wordmark compact />
       </div>
