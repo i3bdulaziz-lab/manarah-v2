@@ -1,0 +1,101 @@
+# قائمة التغييرات — V1 ← V2
+
+مقارنةً بآخر نسخة منشورة (إصلاح الخريطة).
+
+## ملفات معدلة (12)
+- `.env.example`
+- `.gitignore`
+- `README.md`
+- `package-lock.json`
+- `package.json`
+- `src/app/api/health/route.ts`
+- `src/app/globals.css`
+- `src/app/layout.tsx`
+- `src/app/page.tsx`
+- `src/lib/env.ts`
+- `src/lib/geo.ts`
+- `src/lib/types.ts`
+
+## ملفات جديدة
+- `docs/AI.md`
+- `docs/DATA_SOURCES.md`
+- `docs/DEPLOYMENT.md`
+- `docs/FREE_TIER.md`
+- `docs/GOOGLE_INTEGRATION.md`
+- `docs/KNOWN_LIMITATIONS.md`
+- `docs/METHODOLOGY.md`
+- `docs/RELEASE_CHECKLIST.md`
+- `docs/SECURITY.md`
+- `docs/TESTING.md`
+- `src/app/access/page.tsx`
+- `src/app/api/access/route.ts`
+- `src/app/api/ai/chat/route.ts`
+- `src/app/api/ai/insights/route.ts`
+- `src/app/api/geocode/route.ts`
+- `src/app/api/osm/route.ts`
+- `src/app/api/places/route.ts`
+- `src/app/icon.svg`
+- `src/components/AnalystDrawer.tsx`
+- `src/components/Brand.tsx`
+- `src/components/Shell.tsx`
+- `src/components/StatusIndicator.tsx`
+- `src/components/TopBar.tsx`
+- `src/components/charts.tsx`
+- `src/components/csv.ts`
+- `src/components/map/MapWorkspace.tsx`
+- `src/components/panels/CompetitionPanel.tsx`
+- `src/components/panels/EvaluationPanel.tsx`
+- `src/components/panels/StudyPanel.tsx`
+- `src/components/ui.tsx`
+- `src/components/views/CompareView.tsx`
+- `src/components/views/InsightsView.tsx`
+- `src/components/views/ReportView.tsx`
+- `src/lib/access.ts`
+- `src/lib/activities.ts`
+- `src/lib/ai/context.ts`
+- `src/lib/ai/gemini.ts`
+- `src/lib/ai/request.ts`
+- `src/lib/ai/validate.ts`
+- `src/lib/brand.ts`
+- `src/lib/cities.ts`
+- `src/lib/connection.ts`
+- `src/lib/observations.ts`
+- `src/lib/providers/googleBrowser.ts`
+- `src/lib/providers/googleServer.ts`
+- `src/lib/providers/normalize.ts`
+- `src/lib/providers/osm-types.ts`
+- `src/lib/providers/osm.ts`
+- `src/lib/providers/plan.ts`
+- `src/lib/ratelimit.ts`
+- `src/lib/retrieval.ts`
+- `src/lib/stats.ts`
+- `src/lib/status.ts`
+- `src/lib/suitability.ts`
+- `src/lib/validate.ts`
+- `src/proxy.ts`
+- `tests/fixtures.ts`
+- `tests/gemini.test.mts`
+- `tests/stats.test.ts`
+- `tests/status.test.ts`
+- `docs/CHANGES.md`
+
+## ملفات يجب حذفها يدويًا من GitHub (19)
+- `src/app/api/analyze/route.ts`
+- `src/app/api/chat/route.ts`
+- `src/app/api/insights/route.ts`
+- `src/components/App.tsx`
+- `src/components/ChatPanel.tsx`
+- `src/components/CompareView.tsx`
+- `src/components/ControlPanel.tsx`
+- `src/components/Header.tsx`
+- `src/components/MapView.tsx`
+- `src/components/ReportView.tsx`
+- `src/components/ResultTabs.tsx`
+- `src/lib/analyze.ts`
+- `src/lib/config.ts`
+- `src/lib/context.ts`
+- `src/lib/fallback.ts`
+- `src/lib/gemini.ts`
+- `src/lib/google.ts`
+- `src/lib/mock.ts`
+- `src/lib/scoring.ts`
