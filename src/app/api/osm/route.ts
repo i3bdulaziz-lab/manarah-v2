@@ -9,7 +9,7 @@ import type { QueryLog } from "@/lib/types";
 import { parseStudyRequest } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60; // حد Vercel Hobby؛ التبديل بين الخوادم ضمن ميزانية 45ث
 
 export async function POST(req: Request) {
   if (process.env["OSM_FALLBACK"] === "off") return NextResponse.json({ ok: false, status: status("not_configured", { code: "OSM_FALLBACK=off" }) });
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
 
   const activity = activityById(input.activityId);
   const res = await fetchOsm(activity, input.center, input.radiusM);
-  if (!res.ok) return NextResponse.json({ ok: false, status: res.status });
+  if (!res.ok) return NextResponse.json({ ok: false, status: res.status, attempts: res.attempts });
 
   const records = fromOsm(res.elements, activity, input.center, input.radiusM);
   const count = (role: string) => records.filter((r) => r.role === role || (role === "competitor" && r.role === "direct")).length;
@@ -37,5 +37,8 @@ export async function POST(req: Request) {
     mk("facilities_a", count("facility"), OSM_LIMITS.facilities),
     mk("transit", count("transit"), OSM_LIMITS.transit),
   ];
-  return NextResponse.json({ ok: true, records, queries }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(
+    { ok: true, records, queries, server: res.cached ? `${res.server} (نسخة محفوظة مؤقتًا)` : res.server, attempts: res.attempts },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

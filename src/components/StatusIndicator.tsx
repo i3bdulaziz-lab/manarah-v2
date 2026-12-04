@@ -58,8 +58,9 @@ export default function StatusIndicator({ onProbe, probing }: { onProbe: () => v
                 </div>
                 {s.note && <div className="mt-1 text-[11px] leading-relaxed text-mute">{s.note}</div>}
                 {s.status.code && stateTone(s.status.state) !== "ok" && (
-                  <div className="mono mt-1 text-[10px] text-dim" title={s.status.detail}>
-                    {s.status.code}
+                  <div className="mono mt-1 space-y-0.5 text-[10px] leading-relaxed text-dim" dir="auto">
+                    <div>{s.status.code}</div>
+                    {s.status.detail && <div className="break-words">{s.status.detail}</div>}
                   </div>
                 )}
               </li>

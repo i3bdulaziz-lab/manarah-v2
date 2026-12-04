@@ -5,7 +5,8 @@ import { activityById } from "./activities";
 import { setService } from "./connection";
 import { browserNearbyFetcher, browserPlacesAvailable } from "./providers/googleBrowser";
 import { GOOGLE_FIELDS, OSM_FIELDS, fromGoogle } from "./providers/normalize";
-import { executePlan, type PlanResult } from "./providers/plan";
+import { googleBlock, noteGoogleFailure, skippedStatus, type GoogleChannel } from "./providers/googleGuard";
+import { STOP_STATES, executePlan, type PlanResult } from "./providers/plan";
 import { classifyFetchError, status } from "./status";
 import { computeStats } from "./stats";
 import { computeSuitability } from "./suitability";
@@ -54,29 +55,42 @@ export async function retrieve(study: Pick<Study, "center" | "radiusM" | "activi
 
   if (opts.pref !== "osm") {
     if (opts.serverGoogle) {
-      opts.onStep?.("جارٍ جلب البيانات من Google Places");
-      setService("places", "loading");
-      const r = await postJson<PlanResult>("/api/places", base, opts.signal);
-      if (r.ok) {
-        setService("places", planStatus(r as PlanResult), { provider: "Google Places API (New) — الخادم" });
-        const p = r as Extract<PlanResult, { ok: true }>;
-        return make("google-server", fromGoogle(p.results, activity, study.center, study.radiusM, "google-server"), p.queries);
+      const blocked = googleBlock("google-server");
+      if (blocked) failed.push({ provider: "google-server", status: skippedStatus(blocked) });
+      else {
+        opts.onStep?.("جارٍ جلب البيانات من Google Places");
+        setService("places", "loading");
+        const r = await postJson<PlanResult>("/api/places", base, opts.signal);
+        if (r.ok) {
+          setService("places", planStatus(r as PlanResult), { provider: "Google Places API (New) — الخادم" });
+          const p = r as Extract<PlanResult, { ok: true }>;
+          noteStop("google-server", p.queries);
+          return make("google-server", fromGoogle(p.results, activity, study.center, study.radiusM, "google-server"), p.queries);
+        }
+        failed.push({ provider: "google-server", status: r.status });
+        noteGoogleFailure("google-server", r.status);
+        setService("places", r.status, { provider: "Google Places API (New) — الخادم" });
       }
-      failed.push({ provider: "google-server", status: r.status });
-      setService("places", r.status, { provider: "Google Places API (New) — الخادم" });
     }
-    if (browserPlacesAvailable()) {
+    const blocked = googleBlock("google-browser");
+    if (blocked) {
+      const st = skippedStatus(blocked);
+      failed.push({ provider: "google-browser", status: st });
+      setService("places", st, { provider: "Google Places API (New) — المتصفح" });
+    } else if (browserPlacesAvailable()) {
       opts.onStep?.("جارٍ جلب البيانات من Google Places عبر المتصفح");
       setService("places", "loading");
       const p = await executePlan(activity, browserNearbyFetcher(study.center, study.radiusM));
       if (p.ok) {
         setService("places", planStatus(p), { provider: "Google Places API (New) — المتصفح" });
+        noteStop("google-browser", p.queries);
         return make("google-browser", fromGoogle(p.results, activity, study.center, study.radiusM, "google-browser"), p.queries);
       }
       failed.push({ provider: "google-browser", status: p.status });
+      noteGoogleFailure("google-browser", p.status);
       setService("places", p.status, { provider: "Google Places API (New) — المتصفح" });
     } else if (!opts.serverGoogle) {
-      const st = status("not_configured", { code: "MAPS_NOT_LOADED" });
+      const st = status("not_configured", { code: "MAPS_NOT_LOADED", detail: "مكتبة خرائط Google لم تُحمَّل في المتصفح (لا يوجد مفتاح أو فشل التحميل)." });
       failed.push({ provider: "google-browser", status: st });
       setService("places", st);
     }
@@ -85,16 +99,22 @@ export async function retrieve(study: Pick<Study, "center" | "radiusM" | "activi
   if (opts.pref !== "google") {
     opts.onStep?.("جارٍ جلب البيانات من OpenStreetMap");
     setService("osm", "loading");
-    const r = await postJson<{ ok: true; records: PlaceRecord[]; queries: QueryLog[] }>("/api/osm", base, opts.signal);
+    const r = await postJson<{ ok: true; records: PlaceRecord[]; queries: QueryLog[]; server?: string }>("/api/osm", base, opts.signal);
     if (r.ok) {
-      const rr = r as { ok: true; records: PlaceRecord[]; queries: QueryLog[] };
-      setService("osm", status(rr.records.length ? "ok" : "empty"));
+      const rr = r as { ok: true; records: PlaceRecord[]; queries: QueryLog[]; server?: string };
+      setService("osm", status(rr.records.length ? "ok" : "empty", { code: rr.server }), { provider: `OpenStreetMap (Overpass${rr.server ? ` — ${rr.server}` : ""})` });
       return make("osm", rr.records, rr.queries);
     }
     failed.push({ provider: "osm", status: r.status });
     setService("osm", r.status);
   }
   return { failed };
+}
+
+/** إن توقفت الخطة جزئيًا بسبب حد الاستخدام، نوقف Google للتحليلات التالية أيضًا */
+function noteStop(c: GoogleChannel, queries: QueryLog[]) {
+  const hit = queries.find((q) => STOP_STATES.has(q.status.state));
+  if (hit) noteGoogleFailure(c, hit.status);
 }
 
 export function buildAnalysis(study: Study, dataset: Dataset): Analysis {

@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { aiHealth, listModels } from "@/lib/ai/gemini";
 import { describeEnv } from "@/lib/env";
 import { serverGoogleKey, serverTextSearch } from "@/lib/providers/googleServer";
-import { probeOverpass } from "@/lib/providers/osm";
+import { hostOf, overpassServers, probeOverpass } from "@/lib/providers/osm";
 import { rateLimit } from "@/lib/ratelimit";
 import { status } from "@/lib/status";
 
@@ -23,6 +23,7 @@ export async function GET(req: Request) {
       GEMINI_API_KEY: { present: describeEnv(process.env["GEMINI_API_KEY"]).present },
       MANARAH_ACCESS_CODE: { present: !!process.env["MANARAH_ACCESS_CODE"]?.trim() },
       OSM_FALLBACK: process.env["OSM_FALLBACK"] === "off" ? "off" : "on",
+      OVERPASS_SERVERS: overpassServers().map(hostOf),
     },
     ai: aiHealth(),
   };

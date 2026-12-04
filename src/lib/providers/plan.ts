@@ -25,62 +25,99 @@ export interface RawPlace {
 export type FetchResult = { ok: true; places: RawPlace[] } | { ok: false; status: ServiceStatus };
 export type NearbyFetcher = (types: string[], rank: "POPULARITY" | "DISTANCE") => Promise<FetchResult>;
 
-interface PlannedQuery {
-  purpose: QueryPurpose;
-  core: string[];
-  extra: string[];
-  rank: "POPULARITY" | "DISTANCE";
+/**
+ * أخطاء توقف كل الطلبات التالية فورًا (لا فائدة من الاستمرار، وكل طلب إضافي يستهلك الحصة أو يُرفض):
+ * حد الاستخدام اليومي، تجاوز المعدل، مفتاح/صلاحيات/فوترة/خدمة غير مفعلة.
+ */
+export const STOP_STATES = new Set(["invalid_credentials", "unauthorized", "billing", "not_configured", "quota_exhausted", "rate_limited", "unsupported"]);
+
+// إذا رفض المصدر الأنواع الإضافية مرة، نتذكر ذلك ولا نكرر طلبًا مرفوضًا (يوفّر طلبًا في كل تحليل لاحق)
+const coreOnly = new Set<string>();
+
+async function fetchTypes(core: string[], extra: string[], rank: "POPULARITY" | "DISTANCE", fetcher: NearbyFetcher) {
+  const sig = core.join(",");
+  if (!extra.length || coreOnly.has(sig)) return { res: await fetcher(core, rank), calls: 1 };
+  const res = await fetcher([...core, ...extra], rank);
+  if (!res.ok && isInvalidTypeError(res.status)) {
+    coreOnly.add(sig);
+    return { res: await fetcher(core, rank), calls: 2 };
+  }
+  return { res, calls: 1 };
 }
 
-export function buildPlan(activity: Activity): PlannedQuery[] {
-  return [
-    { purpose: "competitors_popular", core: activity.coreTypes, extra: activity.extraTypes, rank: "POPULARITY" },
-    { purpose: "competitors_nearest", core: activity.coreTypes, extra: activity.extraTypes, rank: "DISTANCE" },
-    ...FACILITY_GROUPS.map((g) => ({ purpose: g.purpose, core: g.coreTypes, extra: g.extraTypes, rank: "POPULARITY" as const })),
-    { purpose: "transit", core: TRANSIT.coreTypes, extra: TRANSIT.extraTypes, rank: "DISTANCE" },
-  ];
-}
-
-async function runOne(q: PlannedQuery, fetcher: NearbyFetcher): Promise<{ log: QueryLog; places: RawPlace[] }> {
-  let res = await fetcher([...q.core, ...q.extra], q.rank);
-  // إذا رفض المصدر أحد الأنواع الإضافية نعيد الطلب بالأنواع الأساسية فقط
-  if (!res.ok && q.extra.length && isInvalidTypeError(res.status)) res = await fetcher(q.core, q.rank);
-  if (!res.ok) return { log: { purpose: q.purpose, status: res.status, returned: 0, capped: false, limit: GOOGLE_RESULT_LIMIT }, places: [] };
-  const places = res.places.filter((p) => p.businessStatus !== "CLOSED_PERMANENTLY");
-  return {
-    log: {
-      purpose: q.purpose,
-      status: status(res.places.length ? "ok" : "empty"),
-      returned: res.places.length,
-      capped: res.places.length >= GOOGLE_RESULT_LIMIT,
-      limit: GOOGLE_RESULT_LIMIT,
-    },
-    places,
-  };
-}
-
-const FATAL = new Set(["invalid_credentials", "unauthorized", "billing", "not_configured", "quota_exhausted", "unsupported"]);
+const log = (purpose: QueryPurpose, st: ServiceStatus, returned = 0): QueryLog => ({
+  purpose,
+  status: st,
+  returned,
+  capped: returned >= GOOGLE_RESULT_LIMIT,
+  limit: GOOGLE_RESULT_LIMIT,
+});
+const open = (places: RawPlace[]) => places.filter((p) => p.businessStatus !== "CLOSED_PERMANENTLY");
 
 /**
- * ينفّذ الخطة: يبدأ بطلب المنافسين الأساسي؛ إن فشل بخطأ صلاحيات/إعداد يتوقف فورًا
- * (لا نستهلك الحصة بطلبات محكومة بالفشل)، وإلا ينفّذ بقية الطلبات بالتوازي.
+ * الخطة المقتصدة (طلبان أو ثلاثة كحد أقصى، بالتتابع وليس بالتوازي):
+ *  1) منشآت النشاط مرتبة حسب الشهرة.
+ *  2) منشآت النشاط الأقرب — فقط إذا أعاد الطلب الأول الحد الأقصى (20)؛ وإلا فالطلب الأول أعاد كل ما لدى المصدر داخل الدائرة.
+ *  3) المحيط: المرافق ومحطات النقل في طلب واحد مشترك.
+ * أي خطأ من STOP_STATES يوقف الطلبات التالية فورًا.
  */
 export async function executePlan(activity: Activity, fetcher: NearbyFetcher) {
-  const plan = buildPlan(activity);
-  const first = await runOne(plan[0], fetcher);
-  if (first.log.status.state !== "ok" && first.log.status.state !== "empty") {
-    const fatal = FATAL.has(first.log.status.state);
-    if (fatal) return { ok: false as const, status: first.log.status, queries: [first.log], results: [] };
+  const queries: QueryLog[] = [];
+  const results: { purpose: QueryPurpose; places: RawPlace[] }[] = [];
+  let calls = 0;
+
+  // 1) الأكثر شهرة
+  const q1 = await fetchTypes(activity.coreTypes, activity.extraTypes, "POPULARITY", fetcher);
+  calls += q1.calls;
+  if (!q1.res.ok) {
+    queries.push(log("competitors_popular", q1.res.status));
+    return { ok: false as const, status: q1.res.status, queries, results, calls };
   }
-  const rest = await Promise.all(plan.slice(1).map((q) => runOne(q, fetcher)));
-  const all = [first, ...rest];
-  const competitorsOk = all.slice(0, 2).some((r) => r.log.status.state === "ok" || r.log.status.state === "empty");
-  if (!competitorsOk) return { ok: false as const, status: first.log.status, queries: all.map((r) => r.log), results: [] };
-  return {
-    ok: true as const,
-    queries: all.map((r) => r.log),
-    results: all.map((r) => ({ purpose: r.log.purpose, places: r.places })),
-  };
+  queries.push(log("competitors_popular", status(q1.res.places.length ? "ok" : "empty"), q1.res.places.length));
+  results.push({ purpose: "competitors_popular", places: open(q1.res.places) });
+
+  let stopped: ServiceStatus | null = null;
+
+  // 2) الأقرب — فقط عند بلوغ الحد
+  if (q1.res.places.length >= GOOGLE_RESULT_LIMIT) {
+    const q2 = await fetchTypes(activity.coreTypes, activity.extraTypes, "DISTANCE", fetcher);
+    calls += q2.calls;
+    if (q2.res.ok) {
+      queries.push(log("competitors_nearest", status(q2.res.places.length ? "ok" : "empty"), q2.res.places.length));
+      results.push({ purpose: "competitors_nearest", places: open(q2.res.places) });
+    } else {
+      queries.push(log("competitors_nearest", q2.res.status));
+      if (STOP_STATES.has(q2.res.status.state)) stopped = q2.res.status;
+    }
+  }
+
+  // 3) المحيط (مرافق + نقل) في طلب واحد
+  if (stopped) {
+    const skipped = status(stopped.state, { ...stopped, code: `${stopped.code ?? stopped.state} — لم يُرسل الطلب`, detail: "أُوقف بعد بلوغ الحد في طلب سابق" });
+    queries.push(log("facilities_a", skipped), log("transit", skipped));
+  } else {
+    const core = [...FACILITY_GROUPS.flatMap((g) => g.coreTypes), ...TRANSIT.coreTypes];
+    const extra = [...FACILITY_GROUPS.flatMap((g) => g.extraTypes), ...TRANSIT.extraTypes];
+    const q3 = await fetchTypes(core, extra, "POPULARITY", fetcher);
+    calls += q3.calls;
+    if (q3.res.ok) {
+      const transitTypes = new Set([...TRANSIT.coreTypes, ...TRANSIT.extraTypes]);
+      const isTransit = (p: RawPlace) => (p.primaryType ? transitTypes.has(p.primaryType) : p.types.some((t) => transitTypes.has(t)));
+      const all = open(q3.res.places);
+      const tr = all.filter(isTransit);
+      const fac = all.filter((p) => !isTransit(p));
+      const capped = q3.res.places.length >= GOOGLE_RESULT_LIMIT;
+      // الطلب مشترك: عند بلوغ الحد يُعلَّم الغرضان معًا بأنهما محدودان
+      queries.push(
+        { ...log("facilities_a", status(fac.length ? "ok" : "empty"), fac.length), capped },
+        { ...log("transit", status(tr.length ? "ok" : "empty"), tr.length), capped }
+      );
+      results.push({ purpose: "facilities_a", places: fac }, { purpose: "transit", places: tr });
+    } else {
+      queries.push(log("facilities_a", q3.res.status), log("transit", q3.res.status));
+    }
+  }
+  return { ok: true as const, queries, results, calls };
 }
 
 export type PlanResult = Awaited<ReturnType<typeof executePlan>>;

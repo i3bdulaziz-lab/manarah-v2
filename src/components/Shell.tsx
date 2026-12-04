@@ -41,6 +41,8 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
   const [serverGoogle, setServerGoogle] = useState(false);
   const [probing, setProbing] = useState(false);
   const ctrl = useRef<AbortController | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   // استعادة مسودة الإدخال فقط (لا تُخزَّن بيانات المزوّد في المتصفح)
   useEffect(() => {
@@ -104,7 +106,9 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
     }
   };
 
-  const analyze = async () => {
+  // التحليل يبدأ بزر «تحليل الموقع» فقط — لا جلب تلقائي عند تغيير النشاط أو النطاق (توفيرًا للحصة)
+  const analyze = async (override?: Partial<Draft>) => {
+    const draft = { ...draftRef.current, ...override };
     if (!draft.location) return;
     ctrl.current?.abort();
     const c = new AbortController();
@@ -139,16 +143,6 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
       }
     }
   };
-
-  // إعادة الجلب والاحتساب تلقائيًا عند تغيير الموقع أو النشاط أو النطاق أو المصدر (مع تأخير لتجنب الطلبات المتتالية)
-  const analyzeRef = useRef(analyze);
-  analyzeRef.current = analyze;
-  const loc = draft.location?.center;
-  useEffect(() => {
-    if (!loc) return;
-    const t = setTimeout(() => analyzeRef.current(), 700);
-    return () => clearTimeout(t);
-  }, [loc?.lat, loc?.lng, draft.activityId, draft.radiusM, draft.pref]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const generateInsights = async () => {
     const a = analysis;
@@ -207,7 +201,11 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
         draft={draft}
         setDraft={setDraft}
         onCity={onCity}
-        onAnalyze={analyze}
+        onAnalyze={() => analyze()}
+        onUseOsm={() => {
+          setDraft({ ...draft, pref: "osm" });
+          analyze({ pref: "osm" });
+        }}
         busy={busy}
         failure={failure}
         analysis={analysis}
