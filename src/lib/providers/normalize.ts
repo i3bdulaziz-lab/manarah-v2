@@ -26,9 +26,14 @@ export function fromGoogle(
     for (const p of places) {
       const location = { lat: p.lat, lng: p.lng };
       const distanceM = haversineM(center, location);
-      if (distanceM > radiusM * 1.02) continue;
+      // داخل الدائرة فقط (مسافة مستقيمة ≤ نصف القطر)
+      if (distanceM > radiusM) continue;
+      // «مطابق» = النوع الأساسي للمنشأة ضمن فئات النشاط، أيًا كان الطلب الذي أرجعها.
+      // «ذات صلة» = ظهرت في طلب النشاط لكن نوعها الأساسي مختلف ⇒ لا تُحتسب في العدد الرئيسي.
+      const matches = !!p.primaryType && types.has(p.primaryType);
       let role: PlaceRecord["role"];
-      if (purpose.startsWith("competitors")) role = p.primaryType && types.has(p.primaryType) ? "direct" : "indirect";
+      if (matches) role = "direct";
+      else if (purpose.startsWith("competitors")) role = "indirect";
       else if (purpose === "transit") role = "transit";
       else role = "facility";
       const rec: PlaceRecord = {
@@ -53,7 +58,7 @@ export function fromGoogle(
       if (!prev || ORDER[rec.role] < ORDER[prev.role]) byId.set(rec.id, rec);
     }
   }
-  return [...byId.values()].sort((a, b) => a.distanceM - b.distanceM);
+  return mergeNearDuplicates([...byId.values()]).sort((a, b) => a.distanceM - b.distanceM);
 }
 
 export function fromOsm(elements: OsmElement[], activity: Activity, center: LatLng, radiusM: number): PlaceRecord[] {
@@ -75,7 +80,7 @@ export function fromOsm(elements: OsmElement[], activity: Activity, center: LatL
     if (!role) continue;
     const location = { lat, lng: lon };
     const distanceM = haversineM(center, location);
-    if (distanceM > radiusM * 1.02) continue;
+    if (distanceM > radiusM) continue;
     const id = `osm:${el.type}/${el.id}`;
     const rec: PlaceRecord = {
       id,
@@ -97,7 +102,35 @@ export function fromOsm(elements: OsmElement[], activity: Activity, center: LatL
     };
     if (!byId.has(id)) byId.set(id, rec);
   }
-  return [...byId.values()].sort((a, b) => a.distanceM - b.distanceM);
+  return mergeNearDuplicates([...byId.values()]).sort((a, b) => a.distanceM - b.distanceM);
+}
+
+const normName = (n: string) =>
+  n
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "") // تشكيل وتطويل
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** مسافة الدمج: نفس الاسم المطبّع وموقعان متقاربان جدًا يُعدّان منشأة واحدة مكررة */
+export const DUPLICATE_RADIUS_M = 30;
+
+/**
+ * إزالة التكرار الثانية (بعد المعرّف): منشآت النشاط المطابقة بنفس الاسم المطبّع
+ * وعلى بعد ≤ 30 م تُدمج في سجل واحد (يُبقى الأكثر تقييمات). يعالج الإدراجات المكررة
+ * لدى Google، وتكرار العقدة/المبنى لنفس المتجر في OpenStreetMap.
+ * الفروع المختلفة لنفس العلامة التجارية (مواقع متباعدة) لا تُدمج.
+ */
+export function mergeNearDuplicates(records: PlaceRecord[]): PlaceRecord[] {
+  const kept: PlaceRecord[] = [];
+  for (const r of [...records].sort((a, b) => (b.ratingCount ?? -1) - (a.ratingCount ?? -1))) {
+    const key = r.role === "direct" && r.name ? normName(r.name) : "";
+    const dup = key && kept.find((k) => k.role === "direct" && k.name && normName(k.name) === key && haversineM(k.location, r.location) <= DUPLICATE_RADIUS_M);
+    if (!dup) kept.push(r);
+  }
+  return kept;
 }
 
 export const GOOGLE_FIELDS: FieldSupport = { rating: true, ratingCount: true, priceLevel: true, businessStatus: true };

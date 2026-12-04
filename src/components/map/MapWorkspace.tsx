@@ -26,6 +26,7 @@ import { explainMapsError, useGoogleMapsErrors } from "../mapsErrors";
 
 export interface Layers {
   competitors: boolean;
+  related: boolean;
   facilities: boolean;
   transit: boolean;
 }
@@ -44,18 +45,20 @@ interface Props {
   onPick: (p: LatLng) => void;
   fullscreen: boolean;
   onFullscreen: (v: boolean) => void;
+  /** اسم النشاط (جمع/مفرد) لعناوين الطبقات والمفتاح */
+  activity: { label: string; singular: string } | null;
 }
 
 const C = { blue: "#33A0D1", navy: "#373485", white: "#FFFFFF", gray: "#A0A0A0", track: "#141414" };
 
 export default function MapWorkspace(props: Props) {
   const [mapType, setMapType] = useState<"roadmap" | "hybrid">("roadmap");
-  const [layers, setLayers] = useState<Layers>({ competitors: true, facilities: true, transit: true });
+  const [layers, setLayers] = useState<Layers>({ competitors: true, related: false, facilities: true, transit: true });
   const [layersOpen, setLayersOpen] = useState(false);
   const visible = useMemo(
     () =>
       props.records.filter((r) =>
-        r.role === "direct" || r.role === "indirect" ? layers.competitors : r.role === "facility" ? layers.facilities : layers.transit
+        r.role === "direct" ? layers.competitors : r.role === "indirect" ? layers.related : r.role === "facility" ? layers.facilities : layers.transit
       ),
     [props.records, layers]
   );
@@ -112,7 +115,8 @@ export default function MapWorkspace(props: Props) {
             <div className="absolute end-0 top-9 z-10 w-48 border border-line bg-track p-2 text-[12.5px]">
               {(
                 [
-                  ["competitors", "المنافسون"],
+                  ["competitors", props.activity ? `${props.activity.label} (المحتسبة)` : "المنشآت المطابقة"],
+                  ["related", "منشآت ذات صلة (غير محتسبة)"],
                   ["facilities", "المرافق المحيطة"],
                   ["transit", "النقل العام"],
                 ] as const
@@ -136,9 +140,9 @@ export default function MapWorkspace(props: Props) {
 
       <MapErrors keySource={props.keySource} legacyForced={props.mapId.toLowerCase() === "none"} />
 
-      {selected && <PlaceCard r={selected} onClose={() => props.onSelect(null)} />}
+      {selected && <PlaceCard r={selected} singular={props.activity?.singular ?? "منشأة"} onClose={() => props.onSelect(null)} />}
 
-      <Legend provider={props.provider} hasRecords={props.records.length > 0} picking={props.picking && !props.study} />
+      <Legend provider={props.provider} hasRecords={props.records.length > 0} picking={props.picking && !props.study} singular={props.activity?.singular ?? "منشأة"} showRelated={layers.related} />
     </APIProvider>
   );
 }
@@ -330,16 +334,16 @@ function MarkerLayer({ records, legacy, selectedId, onSelect }: { records: Place
 
 /* ----------------------------- عناصر فوق الخريطة ----------------------------- */
 
-function Legend({ provider, hasRecords, picking }: { provider: ProviderId | null; hasRecords: boolean; picking: boolean }) {
+function Legend({ provider, hasRecords, picking, singular, showRelated }: { provider: ProviderId | null; hasRecords: boolean; picking: boolean; singular: string; showRelated: boolean }) {
   return (
     // بعيدًا عن شعار Google (أسفل يسار) وروابط الشروط (أسفل يمين): نرفع المفتاح فوقهما
     <div className="no-print pointer-events-none absolute inset-x-3 bottom-[34px] flex flex-wrap items-end justify-between gap-2">
       {hasRecords ? (
         <div className="pointer-events-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 border border-line bg-track/95 px-3 py-2 text-[11.5px] text-mute">
           <LegendItem shape={<span className="grid size-3 place-items-center border-2 border-blue bg-track"><span className="size-1 bg-white" /></span>} label="الموقع المدروس" />
-          <LegendItem shape={<span className="size-3 rounded-full bg-blue" />} label="منافس مباشر" />
+          <LegendItem shape={<span className="size-3 rounded-full bg-blue" />} label={`${singular} (محتسب في العدد)`} />
           <LegendItem shape={<span className="size-3.5 rounded-full border-2 border-white bg-blue" />} label="مرتفع التقييم (≥4.5 و100+ تقييم)" />
-          <LegendItem shape={<span className="size-3 rounded-full border-2 border-[#bdbbe6] bg-navy" />} label="منافس غير مباشر" />
+          {showRelated && <LegendItem shape={<span className="size-3 rounded-full border-2 border-[#bdbbe6] bg-navy" />} label="ذات صلة (غير محتسبة)" />}
           <LegendItem shape={<span className="size-2.5 bg-mute" />} label="مرفق محيط" />
           <LegendItem shape={<span className="size-3 bg-white [clip-path:polygon(50%_0,100%_100%,0_100%)]" />} label="نقل عام" />
         </div>
@@ -371,8 +375,8 @@ function LegendItem({ shape, label }: { shape: React.ReactNode; label: string })
   );
 }
 
-function PlaceCard({ r, onClose }: { r: PlaceRecord; onClose: () => void }) {
-  const role = r.role === "direct" ? "منافس مباشر" : r.role === "indirect" ? "منافس غير مباشر" : r.role === "transit" ? "نقل عام" : r.facilityKind ? FACILITY_LABELS[r.facilityKind] : "مرفق";
+function PlaceCard({ r, singular, onClose }: { r: PlaceRecord; singular: string; onClose: () => void }) {
+  const role = r.role === "direct" ? `${singular} — محتسب في العدد` : r.role === "indirect" ? "ذات صلة — غير محتسبة" : r.role === "transit" ? "نقل عام" : r.facilityKind ? FACILITY_LABELS[r.facilityKind] : "مرفق";
   return (
     <div className="no-print absolute start-3 top-3 z-10 w-[280px] border border-line bg-track p-3.5" style={{ insetInlineStart: 12 }}>
       <div className="flex items-start justify-between gap-2">

@@ -1,6 +1,6 @@
 // محرك التحليل الإحصائي الحتمي — يعمل بدون أي نموذج ذكاء اصطناعي.
 // القاعدة: القيمة غير المتوفرة تبقى null وتُعرض «غير متوفر»، ولا تتحول إلى صفر.
-import { FACILITY_LABELS, PRICE_LABELS } from "./activities";
+import { FACILITY_LABELS, PRICE_LABELS, activityById } from "./activities";
 import type { Dataset, Distribution, FacilityKind, Metric, PlaceRecord, StatsResult } from "./types";
 
 export const HIGH_RATED = { minRating: 4.5, minCount: 100 };
@@ -25,7 +25,16 @@ const median = (xs: number[]) => {
 export const isHighRated = (p: PlaceRecord) =>
   p.rating != null && p.ratingCount != null && p.rating >= HIGH_RATED.minRating && p.ratingCount >= HIGH_RATED.minCount;
 
-export const competitorsOf = (d: Dataset) => d.records.filter((r) => r.role === "direct" || r.role === "indirect");
+/** المنشآت المطابقة للنشاط (النوع الأساسي ضمن فئات النشاط) — أساس العدد الرئيسي وكل المؤشرات */
+export const competitorsOf = (d: Dataset) => d.records.filter((r) => r.role === "direct");
+/** منشآت ذات صلة: ظهرت في طلب النشاط لكن نوعها الأساسي مختلف — تُعرض منفصلة ولا تُحتسب */
+export const relatedOf = (d: Dataset) => d.records.filter((r) => r.role === "indirect");
+
+/** هل نتائج النشاط محدودة بسقف المصدر؟ (Google: 20 نتيجة لكل طلب) */
+export function resultLimit(d: Dataset) {
+  const q = d.queries.filter((x) => x.purpose.startsWith("competitors"));
+  return { capped: q.some((x) => x.capped), perRequest: q[0]?.limit ?? 20, requests: q.length };
+}
 
 /** متوسط مسافة أقرب جار بين المنافسين (متر) */
 function meanNearestNeighbour(points: PlaceRecord[]): number | null {
@@ -52,8 +61,11 @@ function meanNearestNeighbour(points: PlaceRecord[]): number | null {
 export function computeStats(d: Dataset): StatsResult {
   const src = SOURCE_LABEL[d.provider];
   const areaKm2 = Math.PI * (d.radiusM / 1000) ** 2;
+  const act = activityById(d.activityId);
+  const P = act.label;
+  const S = act.singular;
   const C = competitorsOf(d);
-  const D = C.filter((r) => r.role === "direct");
+  const related = relatedOf(d);
   const F = d.records.filter((r) => r.role === "facility");
   const T = d.records.filter((r) => r.role === "transit");
   const rated = C.filter((r) => r.rating != null && r.ratingCount != null && r.ratingCount > 0);
@@ -64,7 +76,7 @@ export function computeStats(d: Dataset): StatsResult {
   const trQ = d.queries.find((q) => q.purpose === "transit");
   const trOk = !!trQ && (trQ.status.state === "ok" || trQ.status.state === "empty");
   const capNote = capped
-    ? `بلغ أحد طلبات المنافسين الحد الأقصى للنتائج (${compQueries[0]?.limit ?? 20})؛ قد توجد منشآت أخرى لم يُرجعها المصدر.`
+    ? `بلغ أحد طلبات ${P} الحد الأقصى للنتائج (${compQueries[0]?.limit ?? 20} لكل طلب)؛ العدد حد أدنى وقد توجد منشآت أخرى لم يُرجعها المصدر.`
     : "يعكس ما أرجعه المصدر فقط، وليس حصرًا رسميًا للمنشآت.";
 
   const metrics: Metric[] = [];
@@ -72,51 +84,38 @@ export function computeStats(d: Dataset): StatsResult {
 
   add({
     key: "competitors_detected",
-    label: "المنافسون المرصودون",
+    label: `${P} المرصودة`,
     value: C.length,
     unit: "منشأة",
     display: fmtInt(C.length),
-    formula: "عدد المنشآت الفريدة (بعد إزالة التكرار بالمعرّف) ضمن فئات النشاط داخل نطاق الدراسة",
-    inputs: "نتائج طلبي «الأكثر شهرة» و«الأقرب»",
+    formula: "عدد المنشآت الفريدة التي يطابق نوعها الأساسي (primaryType) فئات النشاط داخل الدائرة، بعد إزالة التكرار بالمعرّف ثم بالاسم والموقع (≤ 30 م)",
+    inputs: "نتائج طلبي «الأكثر شهرة» و«الأقرب» لفئات النشاط، وأي منشأة مطابقة ظهرت في الطلبات الأخرى",
     source: src,
     coverage: null,
-    interpretation: "حجم الحضور التنافسي المرصود في النطاق.",
-    limitation: capNote,
-  });
-  add({
-    key: "competitors_direct",
-    label: "منافسون مباشرون",
-    value: D.length,
-    unit: "منشأة",
-    display: fmtInt(D.length),
-    formula: "المنشآت التي يطابق نوعها الأساسي (primaryType) فئات النشاط",
-    inputs: "primaryType",
-    source: src,
-    coverage: null,
-    interpretation: "منشآت نشاطها الرئيسي مطابق للنشاط المدروس.",
-    limitation: d.provider === "osm" ? "في OpenStreetMap تُعد كل المنشآت المطابقة للوسوم مباشرة." : "التصنيف يعتمد على تصنيف Google للمنشأة.",
+    interpretation: `عدد ${P} التي رصدها المصدر فعليًا داخل نطاق الدراسة.`,
+    limitation: capNote + (related.length ? ` لا يشمل ${related.length} منشأة ذات صلة نوعها الأساسي مختلف.` : ""),
   });
   add({
     key: "competitors_indirect",
-    label: "منافسون غير مباشرين",
-    value: C.length - D.length,
+    label: "منشآت ذات صلة (غير محتسبة)",
+    value: related.length,
     unit: "منشأة",
-    display: fmtInt(C.length - D.length),
-    formula: "منشآت ظهرت ضمن فئات النشاط لكن نوعها الأساسي مختلف (مثل فندق يضم مطعمًا)",
+    display: fmtInt(related.length),
+    formula: "منشآت أرجعها طلب النشاط لكن نوعها الأساسي مختلف (مثل فندق يضم مطعمًا)",
     inputs: "types, primaryType",
     source: src,
     coverage: null,
-    interpretation: "منافسة جزئية من منشآت يقدّم النشاط فيها خدمة ثانوية.",
-    limitation: "قد لا يكون النشاط المدروس هو مصدر دخلها الرئيسي.",
+    interpretation: "تُعرض للاطلاع فقط ولا تدخل في العدد الرئيسي ولا في المؤشرات.",
+    limitation: "التصنيف يعتمد على تصنيف المصدر للمنشأة.",
   });
   const density = C.length / areaKm2;
   add({
     key: "competitor_density",
-    label: "الكثافة المرصودة",
+    label: `كثافة ${P}`,
     value: Math.round(density * 10) / 10,
     unit: "منشأة/كم²",
     display: `${density.toFixed(1)}`,
-    formula: "عدد المنافسين المرصودين ÷ مساحة دائرة الدراسة (π × نصف القطر²)",
+    formula: `عدد ${P} المرصودة ÷ مساحة دائرة الدراسة (π × نصف القطر²)`,
     inputs: `${C.length} منشأة، ${areaKm2.toFixed(2)} كم²`,
     source: `محسوب من ${src}`,
     coverage: null,
@@ -124,15 +123,15 @@ export function computeStats(d: Dataset): StatsResult {
     limitation: "ليست دليلًا مؤكدًا على تشبع السوق. " + capNote,
   });
 
-  const distances = (D.length ? D : C).map((r) => r.distanceM);
+  const distances = C.map((r) => r.distanceM);
   const nearest = distances.length ? Math.min(...distances) : null;
   add({
     key: "nearest_competitor",
-    label: "أقرب منافس",
+    label: `أقرب ${S}`,
     value: nearest,
     unit: "م",
     display: nearest == null ? NA : `${fmtInt(nearest)} م`,
-    formula: "أقل مسافة مستقيمة (Haversine) بين مركز الدراسة والمنافسين المباشرين",
+    formula: `أقل مسافة مستقيمة (Haversine) بين مركز الدراسة و${P} المطابقة`,
     inputs: "إحداثيات المنشآت",
     source: `محسوب من ${src}`,
     coverage: null,
@@ -142,11 +141,11 @@ export function computeStats(d: Dataset): StatsResult {
   const med = median(C.map((r) => r.distanceM));
   add({
     key: "median_distance",
-    label: "وسيط مسافة المنافسين",
+    label: `وسيط مسافة ${P}`,
     value: med == null ? null : Math.round(med),
     unit: "م",
     display: med == null ? NA : `${fmtInt(med)} م`,
-    formula: "وسيط المسافات المستقيمة بين مركز الدراسة وكل منافس",
+    formula: `وسيط المسافات المستقيمة بين مركز الدراسة و${P} المطابقة`,
     inputs: "إحداثيات المنشآت",
     source: `محسوب من ${src}`,
     coverage: null,
@@ -160,11 +159,11 @@ export function computeStats(d: Dataset): StatsResult {
   const ratingNA = !d.fields.rating ? "المصدر الحالي لا يوفّر التقييمات." : "";
   add({
     key: "avg_rating",
-    label: "متوسط التقييم",
+    label: `متوسط تقييم ${P}`,
     value: avg == null ? null : Math.round(avg * 100) / 100,
     unit: "من 5",
     display: fmt(avg, 2),
-    formula: "المتوسط الحسابي لتقييمات المنافسين الذين لديهم تقييم",
+    formula: `المتوسط الحسابي لتقييمات ${P} التي لديها تقييم`,
     inputs: "rating",
     source: src,
     coverage: { available: rated.length, total: C.length },
@@ -190,7 +189,7 @@ export function computeStats(d: Dataset): StatsResult {
     value: rated.length ? sumN : null,
     unit: "تقييم",
     display: rated.length ? fmtInt(sumN) : NA,
-    formula: "مجموع userRatingCount للمنافسين",
+    formula: `مجموع userRatingCount لـ${P} المطابقة`,
     inputs: "userRatingCount",
     source: src,
     coverage: { available: rated.length, total: C.length },
@@ -201,7 +200,7 @@ export function computeStats(d: Dataset): StatsResult {
   const lowShare = eligibleLow.length ? eligibleLow.filter((r) => r.rating! < LOW_RATED.maxRating).length / eligibleLow.length : null;
   add({
     key: "low_rated_share",
-    label: "نسبة المنافسين دون 4.0",
+    label: `نسبة ${P} دون 4.0`,
     value: lowShare == null ? null : Math.round(lowShare * 1000) / 10,
     unit: "%",
     display: lowShare == null ? NA : `${(lowShare * 100).toFixed(0)}%`,
@@ -215,7 +214,7 @@ export function computeStats(d: Dataset): StatsResult {
   const highCount = d.fields.rating ? C.filter(isHighRated).length : null;
   add({
     key: "high_rated_count",
-    label: "منافسون مرتفعو التقييم",
+    label: `${P} مرتفعة التقييم`,
     value: highCount,
     unit: "منشأة",
     display: highCount == null ? NA : fmtInt(highCount),
@@ -238,7 +237,7 @@ export function computeStats(d: Dataset): StatsResult {
     unit: "R",
     display: ce == null ? NA : ce.toFixed(2),
     formula: "Clark–Evans: R = متوسط مسافة أقرب جار ÷ (0.5 ÷ √(عدد المنشآت ÷ المساحة))",
-    inputs: "إحداثيات المنافسين (5 منشآت على الأقل)",
+    inputs: `إحداثيات ${P} (5 منشآت على الأقل)`,
     source: `محسوب من ${src}`,
     coverage: null,
     interpretation: "R < 1 تجمّع، R ≈ 1 توزيع عشوائي، R > 1 تشتت منتظم.",
@@ -251,7 +250,7 @@ export function computeStats(d: Dataset): StatsResult {
     value: inner == null ? null : Math.round(inner * 1000) / 10,
     unit: "%",
     display: inner == null ? NA : `${(inner * 100).toFixed(0)}%`,
-    formula: "نسبة المنافسين ضمن نصف نصف القطر (المتوقع 25% عند التوزيع المتساوي)",
+    formula: `نسبة ${P} ضمن نصف نصف القطر (المتوقع 25% عند التوزيع المتساوي)`,
     inputs: "المسافات",
     source: `محسوب من ${src}`,
     coverage: null,
@@ -344,11 +343,11 @@ export function computeStats(d: Dataset): StatsResult {
   const ring = d.radiusM / 4;
   distributions.push({
     key: "distance",
-    label: "توزيع المنافسين حسب المسافة",
+    label: `توزيع ${P} حسب المسافة`,
     unit: "منشأة",
     bins: [0, 1, 2, 3].map((i) => ({
       label: `${fmtInt(i * ring)}–${fmtInt((i + 1) * ring)} م`,
-      count: C.filter((r) => r.distanceM >= i * ring && (i === 3 ? r.distanceM <= d.radiusM * 1.02 : r.distanceM < (i + 1) * ring)).length,
+      count: C.filter((r) => r.distanceM >= i * ring && (i === 3 ? r.distanceM <= d.radiusM : r.distanceM < (i + 1) * ring)).length,
     })),
     total: C.length,
     missing: 0,

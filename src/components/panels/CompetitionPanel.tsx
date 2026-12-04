@@ -2,14 +2,14 @@
 
 import { useMemo, useState } from "react";
 import { Download, ExternalLink } from "lucide-react";
-import { PRICE_LABELS } from "@/lib/activities";
-import { HIGH_RATED, SOURCE_LABEL, competitorsOf, isHighRated } from "@/lib/stats";
+import { PRICE_LABELS, activityById } from "@/lib/activities";
+import { HIGH_RATED, SOURCE_LABEL, competitorsOf, isHighRated, relatedOf } from "@/lib/stats";
 import type { Analysis } from "@/lib/types";
 import { HBars, RadialPlot } from "../charts";
 import { Btn, Empty, Notice, SectionHead } from "../ui";
 import { downloadCsv } from "../csv";
 
-type Filter = "all" | "direct" | "indirect" | "high";
+type Filter = "all" | "high" | "related";
 type Sort = "distance" | "rating" | "count";
 
 export default function CompetitionPanel({
@@ -25,7 +25,7 @@ export default function CompetitionPanel({
   const [sort, setSort] = useState<Sort>("distance");
   const list = useMemo(() => {
     if (!a) return [];
-    const C = competitorsOf(a.dataset).filter((r) => (filter === "all" ? true : filter === "high" ? isHighRated(r) : r.role === filter));
+    const C = filter === "related" ? relatedOf(a.dataset) : competitorsOf(a.dataset).filter((r) => (filter === "high" ? isHighRated(r) : true));
     return C.sort((x, y) =>
       sort === "distance" ? x.distanceM - y.distanceM : sort === "rating" ? (y.rating ?? -1) - (x.rating ?? -1) : (y.ratingCount ?? -1) - (x.ratingCount ?? -1)
     );
@@ -40,6 +40,8 @@ export default function CompetitionPanel({
   const src = SOURCE_LABEL[a.dataset.provider];
   const dist = (k: string) => a.stats.distributions.find((d) => d.key === k)!;
   const C = competitorsOf(a.dataset);
+  const P = activityById(a.study.activityId).label;
+  const relatedCount = relatedOf(a.dataset).length;
   const capped = a.dataset.queries.some((q) => q.purpose.startsWith("competitors") && q.capped);
 
   return (
@@ -47,11 +49,13 @@ export default function CompetitionPanel({
       <div>
         <div className="tag">COMPETITIVE LANDSCAPE</div>
         <h2 className="mt-1 text-[22px] font-[800]">المشهد التنافسي</h2>
-        <p className="mt-1 text-[12.5px] text-mute">{a.study.label}</p>
+        <p className="mt-1 text-[12.5px] text-mute">
+          {a.study.label} · {P}: <span className="num font-bold text-ink">{C.length}</span> داخل الدائرة
+        </p>
       </div>
 
       {C.length === 0 ? (
-        <Empty title="لم يتم العثور على نتائج ضمن نطاق البحث.">غياب النتائج لدى المصدر لا يعني بالضرورة غياب المنافسين؛ قد تكون التغطية محدودة.</Empty>
+        <Empty title="لم يتم العثور على نتائج ضمن نطاق البحث.">غياب النتائج لدى المصدر لا يعني بالضرورة غياب المنشآت؛ قد تكون التغطية محدودة.</Empty>
       ) : (
         <>
           {capped && (
@@ -83,17 +87,17 @@ export default function CompetitionPanel({
           <section className="space-y-3">
             <SectionHead
               no="03"
-              title="المنافسون المرصودون"
+              title={`${P} المرصودة`}
               aside={
                 <Btn
                   className="!px-0 !py-0 text-[12px]"
                   onClick={() =>
                     downloadCsv(
                       `manarah-competitors-${a.study.activityId}.csv`,
-                      ["الاسم", "الدور", "التقييم", "عدد التقييمات", "السعر", "المسافة (م)", "خط العرض", "خط الطول", "المصدر"],
+                      ["الاسم", "التصنيف", "التقييم", "عدد التقييمات", "السعر", "المسافة (م)", "خط العرض", "خط الطول", "المصدر"],
                       C.map((r) => [
                         r.name || "غير متوفر",
-                        r.role === "direct" ? "مباشر" : "غير مباشر",
+                        "مطابق ومحتسب",
                         r.rating ?? "غير متوفر",
                         r.ratingCount ?? "غير متوفر",
                         r.priceLevel == null ? "غير متوفر" : PRICE_LABELS[r.priceLevel],
@@ -112,10 +116,9 @@ export default function CompetitionPanel({
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
               {(
                 [
-                  ["all", "الكل"],
-                  ["direct", "مباشر"],
-                  ["indirect", "غير مباشر"],
-                  ["high", "مرتفع التقييم"],
+                  ["all", `كل ${P}`],
+                  ["high", "مرتفعة التقييم"],
+                  ...(relatedCount ? [["related", `ذات صلة غير محتسبة (${relatedCount})`]] : []),
                 ] as [Filter, string][]
               ).map(([k, l]) => (
                 <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k} className={filter === k ? "font-bold text-ink underline decoration-blue decoration-2 underline-offset-[6px]" : "text-mute hover:text-ink"}>
@@ -157,7 +160,7 @@ export default function CompetitionPanel({
                         <span className="truncate text-[13px] font-medium">{r.name || "الاسم غير متوفر"}</span>
                       </span>
                       <span className="mt-0.5 block text-[11px] text-dim">
-                        {r.role === "direct" ? "مباشر" : "غير مباشر"} · <span className="num">{r.distanceM.toLocaleString("en-US")}</span> م
+                        {r.role === "direct" ? "محتسب" : "غير محتسب"} · <span className="num">{r.distanceM.toLocaleString("en-US")}</span> م
                         {r.priceLevel != null && ` · ${PRICE_LABELS[r.priceLevel]}`}
                       </span>
                     </span>

@@ -7,7 +7,7 @@ import { FACILITY_LABELS, PRICE_LABELS, activityById } from "@/lib/activities";
 import { UNAVAILABLE_DATA } from "@/lib/ai/context";
 import { fmtCoord } from "@/lib/geo";
 import { VERIFICATION_STEPS, ruleObservations } from "@/lib/observations";
-import { HIGH_RATED, SOURCE_LABEL, competitorsOf } from "@/lib/stats";
+import { HIGH_RATED, SOURCE_LABEL, competitorsOf, relatedOf, resultLimit } from "@/lib/stats";
 import { WEIGHTS } from "@/lib/suitability";
 import type { Analysis } from "@/lib/types";
 import { BrandMark, RacingLine, TrackCurve } from "../Brand";
@@ -160,12 +160,17 @@ export default function ReportView({ a, insights, comparison }: { a: Analysis | 
           </RSection>
 
           <RSection no="05" title="المشهد التنافسي">
+            <p className="mb-3 text-[12.5px]">
+              عدد {activityById(a.study.activityId).label} المرصودة داخل الدائرة: <b className="num text-[15px]">{C.length}</b>
+              {resultLimit(a.dataset).capped ? " (حد أدنى — بلغ المصدر الحد الأقصى للنتائج، والعدد لا يمثل حصرًا شاملًا)" : " (ما أرجعه المصدر، وليس حصرًا رسميًا)"}
+              {relatedOf(a.dataset).length > 0 && `، ولا يشمل ${relatedOf(a.dataset).length} منشأة ذات صلة نوعها الأساسي مختلف`}.
+              {top.length < C.length && ` يعرض الجدول أعلى ${top.length} حسب عدد التقييمات.`}
+            </p>
             {top.length ? (
               <table className="w-full border-collapse text-[11.5px]">
                 <thead>
                   <tr className="border-b-2 border-[#141414] text-[10.5px] text-[#555]">
                     <th className="py-1.5 text-start font-normal">المنشأة</th>
-                    <th className="py-1.5 text-start font-normal">النوع</th>
                     <th className="py-1.5 text-start font-normal">التقييم</th>
                     <th className="py-1.5 text-start font-normal">عدد التقييمات</th>
                     <th className="py-1.5 text-start font-normal">السعر</th>
@@ -176,7 +181,6 @@ export default function ReportView({ a, insights, comparison }: { a: Analysis | 
                   {top.map((r) => (
                     <tr key={r.id} className="avoid-break border-b border-[#eee]">
                       <td className="py-1.5">{r.name || "غير متوفر"}</td>
-                      <td className="py-1.5">{r.role === "direct" ? "مباشر" : "غير مباشر"}</td>
                       <td className="num py-1.5">{r.rating?.toFixed(1) ?? "غير متوفر"}</td>
                       <td className="num py-1.5">{r.ratingCount?.toLocaleString("en-US") ?? "غير متوفر"}</td>
                       <td className="py-1.5">{r.priceLevel == null ? "غير متوفر" : PRICE_LABELS[r.priceLevel]}</td>
@@ -245,7 +249,7 @@ export default function ReportView({ a, insights, comparison }: { a: Analysis | 
                   <tr className="border-b-2 border-[#141414] text-[10.5px] text-[#555]">
                     <th className="py-1.5 text-start font-normal">الموقع</th>
                     <th className="py-1.5 text-start font-normal">الملاءمة</th>
-                    <th className="py-1.5 text-start font-normal">المنافسون</th>
+                    <th className="py-1.5 text-start font-normal">المنشآت المطابقة</th>
                     <th className="py-1.5 text-start font-normal">التقييم الموزون</th>
                     <th className="py-1.5 text-start font-normal">المصدر</th>
                   </tr>

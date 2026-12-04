@@ -1,5 +1,6 @@
 // مؤشر الملاءمة المكانية — مؤشر استكشافي قابل للتفسير، وليس نموذجًا تنبؤيًا للاستثمار.
 // لا يُحسب إلا عند توفر بيانات كافية، ولا يُفرض رقم لكل موقع.
+import { activityById } from "./activities";
 import { clamp } from "./geo";
 import { competitorsOf, isHighRated, metricByKey } from "./stats";
 import type { Dataset, StatsResult, Suitability, SuitabilityDimension } from "./types";
@@ -24,16 +25,17 @@ export const WEIGHTS = {
 };
 
 export function computeSuitability(d: Dataset, s: StatsResult): Suitability {
+  const { label: P, singular: S } = activityById(d.activityId);
   const C = competitorsOf(d);
-  const D = C.filter((r) => r.role === "direct");
+  const D = C;
   const rated = C.filter((r) => r.rating != null && (r.ratingCount ?? 0) > 0);
   const areaKm2 = Math.PI * (d.radiusM / 1000) ** 2;
   const reasons: string[] = [];
   const compOk = d.queries.filter((q) => q.purpose.startsWith("competitors")).some((q) => q.status.state === "ok" || q.status.state === "empty");
   const capped = d.queries.some((q) => q.purpose.startsWith("competitors") && q.capped);
 
-  if (!compOk) reasons.push("تعذر جلب بيانات المنافسين.");
-  if (C.length < MIN_COMPETITORS) reasons.push(`عدد المنافسين المرصودين أقل من ${MIN_COMPETITORS}؛ قلة النتائج لا تعني بالضرورة ضعف المنافسة.`);
+  if (!compOk) reasons.push(`تعذر جلب بيانات ${P}.`);
+  if (C.length < MIN_COMPETITORS) reasons.push(`عدد ${P} المرصودة أقل من ${MIN_COMPETITORS}؛ قلة النتائج لا تعني بالضرورة ضعف المنافسة.`);
   if (s.completeness.score < MIN_COMPLETENESS) reasons.push(`اكتمال البيانات ${s.completeness.score}% وهو أقل من الحد الأدنى ${MIN_COMPLETENESS}%.`);
 
   const dims: SuitabilityDimension[] = [];
@@ -46,7 +48,7 @@ export function computeSuitability(d: Dataset, s: StatsResult): Suitability {
     label: "البيئة التنافسية",
     weight: WEIGHTS.competition.w,
     score: Math.round(compScore),
-    rationale: `${dDensity.toFixed(1)} منافس مباشر/كم²${high != null ? `، منهم ${high} مرتفع التقييم` : ""}${capped ? " — بلغ المصدر حد النتائج، لذا قد تكون المنافسة أعلى" : ""}.`,
+    rationale: `${dDensity.toFixed(1)} منشأة مطابقة/كم²${high != null ? `، منهم ${high} مرتفع التقييم` : ""}${capped ? " — بلغ المصدر حد النتائج، لذا قد تكون المنافسة أعلى" : ""}.`,
     why: WEIGHTS.competition.why,
   });
   // 2) فجوة الجودة
@@ -61,7 +63,7 @@ export function computeSuitability(d: Dataset, s: StatsResult): Suitability {
     rationale: qualityAvailable
       ? `التقييم الموزون ${wr!.toFixed(2)}، ونسبة من هم دون 4.0: ${low == null ? "غير متوفر" : low.toFixed(0) + "%"}.`
       : d.fields.rating
-      ? `عدد المنافسين ذوي التقييم أقل من ${MIN_RATED}.`
+      ? `عدد ${P} ذات التقييم أقل من ${MIN_RATED}.`
       : "المصدر الحالي لا يوفّر التقييمات.",
     why: WEIGHTS.quality.why,
   });
@@ -79,10 +81,10 @@ export function computeSuitability(d: Dataset, s: StatsResult): Suitability {
   const nearest = metricByKey(s, "nearest_competitor")?.value ?? null;
   dims.push({
     key: "dispersion",
-    label: "التباعد عن أقرب منافس",
+    label: `التباعد عن أقرب ${S}`,
     weight: WEIGHTS.dispersion.w,
     score: nearest == null ? null : Math.round(100 * clamp(nearest / (0.25 * d.radiusM))),
-    rationale: nearest == null ? "لا يوجد منافس مرصود." : `أقرب منافس على بعد ${Math.round(nearest)} م (المرجع: ربع نصف القطر = ${Math.round(0.25 * d.radiusM)} م).`,
+    rationale: nearest == null ? `لم يُرصد أي ${S}.` : `أقرب ${S} على بعد ${Math.round(nearest)} م (المرجع: ربع نصف القطر = ${Math.round(0.25 * d.radiusM)} م).`,
     why: WEIGHTS.dispersion.why,
   });
   // 5) الوصول

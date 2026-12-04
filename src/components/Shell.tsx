@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { BRAND, type SectionId } from "@/lib/brand";
+import { activityById } from "@/lib/activities";
 import { cityById } from "@/lib/cities";
 import { setService } from "@/lib/connection";
 import { buildAnalysis, retrieve } from "@/lib/retrieval";
@@ -124,6 +125,8 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
       if (c.signal.aborted) return;
       if ("failed" in r) {
         setFailure(r.failed);
+        // لا نُبقي أعدادًا لموقع/نشاط/نطاق مختلف عمّا طُلب
+        setAnalysis((cur) => (cur && sameStudy(cur.study, study) ? cur : null));
         return;
       }
       const a = buildAnalysis(study, r);
@@ -136,6 +139,16 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
       }
     }
   };
+
+  // إعادة الجلب والاحتساب تلقائيًا عند تغيير الموقع أو النشاط أو النطاق أو المصدر (مع تأخير لتجنب الطلبات المتتالية)
+  const analyzeRef = useRef(analyze);
+  analyzeRef.current = analyze;
+  const loc = draft.location?.center;
+  useEffect(() => {
+    if (!loc) return;
+    const t = setTimeout(() => analyzeRef.current(), 700);
+    return () => clearTimeout(t);
+  }, [loc?.lat, loc?.lng, draft.activityId, draft.radiusM, draft.pref]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const generateInsights = async () => {
     const a = analysis;
@@ -201,6 +214,8 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
         inCompare={inCompare}
         toggleCompare={toggleCompare}
         goto={setSection}
+        selectedId={selectedId}
+        onSelect={setSelectedId}
       />
     ) : section === "evaluate" ? (
       <EvaluationPanel a={analysis} />
@@ -246,6 +261,7 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
                   onPick={onPick}
                   fullscreen={fullscreen}
                   onFullscreen={setFullscreen}
+                  activity={activityById(analysis?.study.activityId ?? draft.activityId)}
                 />
               </div>
               {!fullscreen && (
@@ -305,6 +321,10 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
       {failure && !busy && <span className="sr-only" role="alert">{failure.map((f) => STATE_TEXT[f.status.state]).join("، ")}</span>}
     </div>
   );
+}
+
+function sameStudy(a: { center: LatLng; radiusM: number; activityId: string }, b: { center: LatLng; radiusM: number; activityId: string }) {
+  return a.center.lat === b.center.lat && a.center.lng === b.center.lng && a.radiusM === b.radiusM && a.activityId === b.activityId;
 }
 
 function zoomFor(r: number) {

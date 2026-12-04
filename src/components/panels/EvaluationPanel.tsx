@@ -84,15 +84,15 @@ export default function EvaluationPanel({ a }: { a: Analysis | null }) {
               ))}
             </ul>
             <div className="space-y-1 border-t border-line pt-2 text-mute">
-              <div>البيئة التنافسية = 100 × (1 − كثافة المنافسين المباشرين ÷ {REF.densityCeiling}) × (1 − 0.4 × نسبة مرتفعي التقييم)</div>
+              <div>البيئة التنافسية = 100 × (1 − كثافة المنشآت المطابقة ÷ {REF.densityCeiling}) × (1 − 0.4 × نسبة مرتفعي التقييم)</div>
               <div>فجوة الجودة = 100 × (0.6 × (4.6 − التقييم الموزون) ÷ 1.0 + 0.4 × نسبة من دون 4.0 ÷ 50%)</div>
               <div>المرافق المحيطة = 100 × (كثافة المرافق ÷ {REF.facilityDensityFull})</div>
-              <div>التباعد = 100 × (مسافة أقرب منافس ÷ ربع نصف القطر)</div>
+              <div>التباعد = 100 × (مسافة أقرب منشأة مطابقة ÷ ربع نصف القطر)</div>
               <div>الوصول = 100 × (محطات النقل ÷ {REF.transitFull})</div>
               <div>تُقص كل نتيجة بين 0 و100. القيم المرجعية للتطبيع وليست معايير سوقية.</div>
             </div>
             <div className="border-t border-line pt-2 text-mute">
-              شروط الحساب: {MIN_COMPETITORS} منافسين على الأقل، و{MIN_RATED} بتقييمات (إن كان المصدر يوفرها)، واكتمال بيانات ≥ {MIN_COMPLETENESS}%، وبُعد مفقود واحد كحد أقصى (يُعاد توزيع وزنه).
+              شروط الحساب: {MIN_COMPETITORS} منشآت مطابقة على الأقل، و{MIN_RATED} بتقييمات (إن كان المصدر يوفرها)، واكتمال بيانات ≥ {MIN_COMPLETENESS}%، وبُعد مفقود واحد كحد أقصى (يُعاد توزيع وزنه).
             </div>
           </div>
         )}
@@ -101,7 +101,7 @@ export default function EvaluationPanel({ a }: { a: Analysis | null }) {
       <section className="space-y-4">
         <SectionHead no="02" title="المؤشرات الرئيسية" />
         <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-          <BigNumber label={m("competitors_detected").label} value={m("competitors_detected").display} sub={`${m("competitors_direct").display} مباشر`} />
+          <BigNumber label={m("competitors_detected").label} value={m("competitors_detected").display} sub={m("competitors_indirect").value ? `+${m("competitors_indirect").display} ذات صلة غير محتسبة` : undefined} />
           <BigNumber label={m("competitor_density").label} value={m("competitor_density").display} unit="/كم²" />
           <BigNumber label={m("weighted_rating").label} value={m("weighted_rating").display} unit="من 5" />
           <BigNumber label={m("nearest_competitor").label} value={m("nearest_competitor").value == null ? "غير متوفر" : String(m("nearest_competitor").value!.toLocaleString("en-US"))} unit="م" />

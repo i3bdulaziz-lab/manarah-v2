@@ -28,12 +28,16 @@ test("مجموعة فارغة: القيم null وليست أصفارًا مخت�
 test("التقييم الموزون والكثافة", () => {
   const recs = [rec(1, "direct", 100, 0, 4.0, 100), rec(2, "direct", 300, 90, 5.0, 300), rec(3, "indirect", 500, 180, null, null)];
   const s = computeStats(dataset(recs));
-  assert.equal(metricByKey(s, "competitors_detected")!.value, 3);
-  assert.equal(metricByKey(s, "competitors_direct")!.value, 2);
+  // العدد الرئيسي = المطابقة فقط؛ «ذات الصلة» تُعدّ منفصلة ولا تدخل في المؤشرات
+  assert.equal(metricByKey(s, "competitors_detected")!.value, 2);
+  assert.equal(metricByKey(s, "competitors_indirect")!.value, 1);
   assert.equal(metricByKey(s, "weighted_rating")!.value, 4.75);
   assert.equal(metricByKey(s, "nearest_competitor")!.value, 100);
   const dens = metricByKey(s, "competitor_density")!.value!;
-  assert.ok(Math.abs(dens - 3 / Math.PI) < 0.06);
+  assert.ok(Math.abs(dens - 2 / Math.PI) < 0.06);
+  // التسميات باسم النشاط
+  assert.equal(metricByKey(s, "competitors_detected")!.label, "المقاهي المرصودة");
+  assert.equal(metricByKey(s, "nearest_competitor")!.label, "أقرب مقهى");
 });
 
 test("كل مؤشر يحمل معادلة ومصدرًا وحدودًا", () => {

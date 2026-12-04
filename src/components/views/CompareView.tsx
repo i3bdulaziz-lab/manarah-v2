@@ -11,7 +11,7 @@ import { Btn, Empty, Notice, SectionHead } from "../ui";
 const SITE_COLORS = ["#33A0D1", "#7d7ad6", "#FFFFFF", "#A0A0A0"];
 const ROWS: { key: string; better: "high" | "low" | null }[] = [
   { key: "competitors_detected", better: null },
-  { key: "competitors_direct", better: null },
+  { key: "competitors_indirect", better: null },
   { key: "competitor_density", better: null },
   { key: "nearest_competitor", better: null },
   { key: "median_distance", better: null },
@@ -171,7 +171,7 @@ export default function CompareView({ items, onOpen, onRemove }: { items: Analys
       </section>
 
       <section className="space-y-4">
-        <SectionHead no="02" title="التوزيع الجغرافي للمنافسين" />
+        <SectionHead no="02" title="التوزيع الجغرافي للمنشآت المطابقة" />
         <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
           {items.map((a, i) => (
             <div key={a.id} className="border-t-2 pt-3" style={{ borderColor: SITE_COLORS[i] }}>

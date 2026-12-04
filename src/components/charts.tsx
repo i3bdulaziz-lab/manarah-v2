@@ -87,10 +87,10 @@ export function RadialPlot({
 }) {
   const c = size / 2;
   const R = c - 18;
-  const comps = records.filter((r) => r.role === "direct" || r.role === "indirect");
+  const comps = records.filter((r) => r.role === "direct");
   return (
     <figure>
-      <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[300px]" role="img" aria-label="توزع المنافسين حول الموقع حسب الاتجاه والمسافة">
+      <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[300px]" role="img" aria-label="توزع المنشآت المطابقة حول الموقع حسب الاتجاه والمسافة">
         {[1, 2, 3, 4].map((i) => (
           <circle key={i} cx={c} cy={c} r={(R * i) / 4} fill="none" stroke={i === 4 ? "#444" : "#2a2a2a"} strokeWidth={1} />
         ))}

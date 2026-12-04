@@ -13,6 +13,7 @@ import { STATE_TEXT, classifyFetchError, status } from "@/lib/status";
 import type { Analysis, LatLng, ProviderId, ServiceStatus, Study } from "@/lib/types";
 import { RacingLine } from "../Brand";
 import { Btn, Notice, Progress, Segmented, StateBadge, dateTimeAr } from "../ui";
+import MatchCount from "./MatchCount";
 
 export interface Draft {
   cityId: string;
@@ -33,6 +34,8 @@ interface Props {
   inCompare: boolean;
   toggleCompare: () => void;
   goto: (s: "evaluate" | "competition") => void;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
 }
 
 type GeoResult = { label: string; detail: string; location: LatLng };
@@ -214,8 +217,11 @@ export default function StudyPanel(p: Props) {
       <div className="space-y-3">
         <Btn variant="primary" className="w-full !py-3 text-[14px]" disabled={!p.draft.location || !!p.busy} onClick={p.onAnalyze}>
           {p.busy ? <Loader2 size={16} className="animate-spin" /> : null}
-          {p.busy ? "جارٍ إعداد التحليل" : "تحليل الموقع"}
+          {p.busy ? "جارٍ إعداد التحليل" : p.analysis ? "إعادة الجلب الآن" : "تحليل الموقع"}
         </Btn>
+        {p.draft.location && (
+          <p className="text-center text-[11.5px] text-dim">يُعاد الجلب والاحتساب تلقائيًا عند تغيير الموقع أو النشاط أو النطاق.</p>
+        )}
         {!p.draft.location && <p className="text-center text-[11.5px] text-dim">حدّد الموقع أولًا.</p>}
         {p.busy && <Progress text={p.busy} />}
         {p.failure && !p.busy && (
@@ -234,7 +240,7 @@ export default function StudyPanel(p: Props) {
         )}
       </div>
 
-      {a && !p.busy && (
+      {a && (
         <div className="space-y-4 border-t border-line pt-5">
           <RacingLine className="w-14" thickness={2} gap={2} />
           <div>
@@ -244,9 +250,9 @@ export default function StudyPanel(p: Props) {
               {activityById(a.study.activityId).label} · <span className="num">{a.study.radiusM.toLocaleString("en-US")}</span> م
             </div>
           </div>
-          <div className="grid grid-cols-3 border border-line">
+          <MatchCount a={a} refreshing={!!p.busy} selectedId={p.selectedId} onSelect={p.onSelect} />
+          <div className="grid grid-cols-2 border border-line">
             {[
-              ["منافسون", a.stats.metrics.find((m) => m.key === "competitors_detected")?.display ?? "—"],
               ["مرافق", a.stats.metrics.find((m) => m.key === "facilities_count")?.display ?? "—"],
               ["الاكتمال", `${a.stats.completeness.score}%`],
             ].map(([l, v], i) => (
