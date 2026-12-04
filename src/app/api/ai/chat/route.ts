@@ -1,6 +1,6 @@
 // المحلل الاستراتيجي: بث NDJSON — {t:"meta"} ثم {t:"delta"} ثم {t:"done"} أو {t:"error"}.
 import { ANALYST_SYSTEM, dataBlock } from "@/lib/ai/context";
-import { AiError, streamText } from "@/lib/ai/gemini";
+import { AiError, attemptsSummary, streamText } from "@/lib/ai/gemini";
 import { isAnalysis, readJson } from "@/lib/ai/request";
 import { envInt, guard } from "@/lib/ratelimit";
 import { status } from "@/lib/status";
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const blocked = guard(req, "ai-chat", envInt("RATE_AI_CHAT_PER_MIN", 8), envInt("CAP_AI_PER_DAY", 400));
   if (blocked) return blocked;
   const body = (await readJson(req)) as { messages?: unknown; active?: unknown; comparison?: unknown } | null;
-  if (!body || !Array.isArray(body.messages)) return Response.json({ ok: false, status: status("unknown", { code: "BAD_REQUEST" }) }, { status: 400 });
+  if (!body || !Array.isArray(body.messages)) return Response.json({ ok: false, status: status("unknown", { code: "BAD_REQUEST", detail: "جسم الطلب غير صالح أو أكبر من الحد المسموح." }) }, { status: 400 });
 
   const messages = (body.messages as ChatMessage[])
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
@@ -41,10 +41,15 @@ export async function POST(req: Request) {
         for await (const c of chunks) controller.enqueue(line({ t: "delta", text: c }));
         controller.enqueue(line({ t: "done" }));
       } catch (e) {
-        const st = e instanceof AiError ? e.status : status("unknown");
-        controller.enqueue(line({ t: "error", status: st }));
+        let st = e instanceof AiError ? e.status : status("unknown", { code: (e as Error)?.name || "SERVER_ERROR" });
+        if (e instanceof AiError && e.attempts.length) st = { ...st, detail: [st.detail, `المحاولات: ${attemptsSummary(e.attempts)}`].filter(Boolean).join(" — ") };
+        try {
+          controller.enqueue(line({ t: "error", status: st }));
+        } catch {}
       }
-      controller.close();
+      try {
+        controller.close();
+      } catch {}
     },
   });
   return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });

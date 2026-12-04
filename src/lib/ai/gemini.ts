@@ -73,18 +73,26 @@ export async function listModels(force = false): Promise<{ models: string[]; sta
   }
 }
 
-/** ترتيب النماذج: الأساسي ← المعرّفة يدويًا ← المكتشفة (Flash/Flash-Lite المستقرة فقط) */
+/** النماذج المناسبة للمستوى المجاني: Flash وFlash-Lite المستقرة فقط (بلا preview/exp/Pro) */
+export const isFreeTierCandidate = (m: string) => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(m);
+
+/**
+ * ترتيب النماذج: الأساسي ← المعرّفة يدويًا ← المكتشفة (Flash/Flash-Lite المستقرة فقط).
+ * إن نجح الاكتشاف تُستبعد النماذج غير الموجودة في قائمة المفتاح — فلا نهدر طلبًا على نموذج غير متاح (HTTP 404).
+ */
 export async function modelChain(): Promise<string[]> {
   const chain = [primaryModel(), ...configuredFallbacks()];
   if (autoDiscover()) {
     const { models } = await listModels();
-    const stable = models
-      .filter((m) => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(m))
-      .sort((a, b) => {
-        const va = parseFloat(a.split("-")[1]);
-        const vb = parseFloat(b.split("-")[1]);
-        return vb - va || (a.includes("lite") ? 1 : -1);
-      });
+    const stable = models.filter(isFreeTierCandidate).sort((a, b) => {
+      const va = parseFloat(a.split("-")[1]);
+      const vb = parseFloat(b.split("-")[1]);
+      return vb - va || (a.includes("lite") ? 1 : -1);
+    });
+    if (models.length) {
+      const listed = new Set(models);
+      return [...new Set([...chain.filter((m) => listed.has(m)), ...stable])].slice(0, LIMITS.maxModels);
+    }
     chain.push(...stable);
   }
   return [...new Set(chain)].slice(0, LIMITS.maxModels);
@@ -223,28 +231,58 @@ export async function streamText(r: GenRequest, signal?: AbortSignal) {
       }),
     signal
   );
+  const info = { finishReason: "", blockReason: "", chunks: 0 };
   async function* chunks() {
     const reader = res.body!.getReader();
     const dec = new TextDecoder();
     let buf = "";
+    const handle = (raw: string) => {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) return "";
+      try {
+        const j = JSON.parse(line.slice(5)) as {
+          candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
+          promptFeedback?: { blockReason?: string };
+        };
+        const c = j.candidates?.[0];
+        if (c?.finishReason) info.finishReason = c.finishReason;
+        if (j.promptFeedback?.blockReason) info.blockReason = j.promptFeedback.blockReason;
+        return c?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
+      } catch {
+        return "";
+      }
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buf += dec.decode(value, { stream: true });
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i).trim();
+        const t = handle(buf.slice(0, i));
         buf = buf.slice(i + 1);
-        if (!line.startsWith("data:")) continue;
-        try {
-          const j = JSON.parse(line.slice(5)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-          const t = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
-          if (t) yield t;
-        } catch {}
+        if (t) {
+          info.chunks++;
+          yield t;
+        }
       }
     }
+    const t = handle(buf);
+    if (t) {
+      info.chunks++;
+      yield t;
+    }
+    if (!info.chunks) {
+      const why = info.blockReason || info.finishReason;
+      throw new AiError(
+        status(why === "SAFETY" || info.blockReason ? "unknown" : "outage", {
+          code: `EMPTY_RESPONSE${why ? ` (${why})` : ""}`,
+          detail: why === "SAFETY" || info.blockReason ? "رفض النموذج إنتاج رد لهذا السؤال بسبب سياسة المحتوى." : "أنهى النموذج البث دون أي نص.",
+        }),
+        []
+      );
+    }
   }
-  return { model, chunks: chunks() };
+  return { model, chunks: chunks(), info };
 }
 
 /** منع الطلبات المكررة المتزامنة: نفس المفتاح ⇒ نفس الوعد */
@@ -267,6 +305,44 @@ export function aiHealth() {
       .filter(([, b]) => b.openUntil > Date.now())
       .map(([m, b]) => ({ model: m, openForSec: Math.round((b.openUntil - Date.now()) / 1000), state: b.reason?.state })),
   };
+}
+
+/** وصف مختصر لمحاولات النماذج (بلا مفاتيح) لعرضه للمستخدم */
+export const attemptsSummary = (attempts: { model: string; status: ServiceStatus }[]) =>
+  attempts.map((a) => `${a.model}: ${a.status.code ?? a.status.state}`).join(" · ").slice(0, 400);
+
+/**
+ * اختبار اتصال مستقل: (1) قائمة النماذج المتاحة للمفتاح، (2) طلب بث قصير جدًا عبر المسار نفسه الذي يستخدمه المحلل.
+ * يستهلك طلبًا واحدًا من الحصة المجانية (ونموذجًا احتياطيًا عند الفشل فقط).
+ */
+export async function testGemini(signal?: AbortSignal) {
+  const t0 = Date.now();
+  const list = await listModels(true);
+  const free = list.models.filter(isFreeTierCandidate);
+  const base = {
+    configured: !!geminiKey(),
+    primary: primaryModel(),
+    primaryListed: list.models.length ? list.models.includes(primaryModel()) : null,
+    modelsStatus: list.status,
+    freeTierModels: free.slice(0, 12),
+    totalModels: list.models.length,
+    chain: await modelChain(),
+  };
+  if (!base.configured) return { ...base, ok: false, status: status("not_configured", { code: "GEMINI_API_KEY" }) };
+  try {
+    const { model, chunks, info } = await streamText(
+      { system: "أنت أداة اختبار. أجب بكلمة واحدة فقط.", contents: [{ role: "user", parts: [{ text: "اكتب: متصل" }] }], generationConfig: { maxOutputTokens: 256, temperature: 0 } },
+      signal
+    );
+    const firstByteMs = Date.now() - t0;
+    let text = "";
+    for await (const c of chunks) text += c;
+    return { ...base, ok: true, status: status("ok", { code: model }), model, reply: text.trim().slice(0, 40), streamChunks: info.chunks, finishReason: info.finishReason || null, firstByteMs, totalMs: Date.now() - t0 };
+  } catch (e) {
+    const err = e instanceof AiError ? e : null;
+    const st = err?.status ?? status("unknown", { code: (e as Error)?.name });
+    return { ...base, ok: false, status: { ...st, detail: [st.detail, err && attemptsSummary(err.attempts)].filter(Boolean).join(" — ") || undefined }, totalMs: Date.now() - t0 };
+  }
 }
 
 /** للاختبارات فقط */

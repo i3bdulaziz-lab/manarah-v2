@@ -1,11 +1,11 @@
 // مصدر بديل: OpenStreetMap عبر Overpass API (مجاني، بدون مفتاح، ترخيص ODbL).
 import { NextResponse } from "next/server";
 import { activityById } from "@/lib/activities";
-import { OSM_LIMITS, fetchOsm } from "@/lib/providers/osm";
+import { fetchOsm } from "@/lib/providers/osm";
+import { osmQueries } from "@/lib/providers/overpassCore";
 import { fromOsm } from "@/lib/providers/normalize";
 import { envInt, guard } from "@/lib/ratelimit";
 import { status } from "@/lib/status";
-import type { QueryLog } from "@/lib/types";
 import { parseStudyRequest } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
@@ -24,19 +24,7 @@ export async function POST(req: Request) {
   if (!res.ok) return NextResponse.json({ ok: false, status: res.status, attempts: res.attempts });
 
   const records = fromOsm(res.elements, activity, input.center, input.radiusM);
-  const count = (role: string) => records.filter((r) => r.role === role || (role === "competitor" && r.role === "direct")).length;
-  const mk = (purpose: QueryLog["purpose"], n: number, limit: number): QueryLog => ({
-    purpose,
-    status: status(n ? "ok" : "empty"),
-    returned: n,
-    capped: n >= limit,
-    limit,
-  });
-  const queries: QueryLog[] = [
-    mk("competitors_popular", count("competitor"), OSM_LIMITS.competitors),
-    mk("facilities_a", count("facility"), OSM_LIMITS.facilities),
-    mk("transit", count("transit"), OSM_LIMITS.transit),
-  ];
+  const queries = osmQueries(records);
   return NextResponse.json(
     { ok: true, records, queries, server: res.cached ? `${res.server} (نسخة محفوظة مؤقتًا)` : res.server, attempts: res.attempts },
     { headers: { "Cache-Control": "no-store" } }

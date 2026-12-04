@@ -10,6 +10,7 @@ import { buildAnalysis, retrieve } from "@/lib/retrieval";
 import { STATE_TEXT, classifyFetchError, status } from "@/lib/status";
 import type { Analysis, ChatMessage, LatLng, ProviderId, ServiceStatus, StrategicInsights } from "@/lib/types";
 import AnalystDrawer from "./AnalystDrawer";
+import ErrorBoundary from "./ErrorBoundary";
 import MapWorkspace from "./map/MapWorkspace";
 import CompetitionPanel from "./panels/CompetitionPanel";
 import EvaluationPanel from "./panels/EvaluationPanel";
@@ -285,6 +286,7 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
             </>
           ) : (
             <div key={section} className="min-h-0 flex-1 overflow-y-auto">
+              <ErrorBoundary label="هذا القسم">
               {section === "compare" ? (
                 <CompareView
                   items={compare}
@@ -300,18 +302,23 @@ export default function Shell({ mapsKey, mapsKeySource, mapId }: { mapsKey: stri
               ) : (
                 <ReportView a={analysis} insights={analysis ? insights[analysis.id] : undefined} comparison={compare} />
               )}
+              </ErrorBoundary>
             </div>
           )}
         </main>
         {analystOpen && !fullscreen && (
           <div className="z-30 w-[400px] shrink-0 max-lg:fixed max-lg:bottom-0 max-lg:end-0 max-lg:top-[52px] max-md:w-full">
-            <AnalystDrawer
-              active={analysis}
-              comparison={compare.some((x) => x.id === analysis?.id) ? compare : analysis ? [analysis, ...compare].slice(0, MAX_COMPARE) : compare}
-              messages={chat}
-              setMessages={(m) => analysis && setChats((s) => ({ ...s, [analysis.id]: m }))}
-              onClose={() => setAnalystOpen(false)}
-            />
+            <ErrorBoundary label="المحلل الاستراتيجي" onClose={() => setAnalystOpen(false)}>
+              <AnalystDrawer
+                active={analysis}
+                comparison={compare.some((x) => x.id === analysis?.id) ? compare : analysis ? [analysis, ...compare].slice(0, MAX_COMPARE) : compare}
+                messages={chat}
+                setMessages={(m) => {
+                  if (analysis) setChats((s) => ({ ...s, [analysis.id]: m }));
+                }}
+                onClose={() => setAnalystOpen(false)}
+              />
+            </ErrorBoundary>
           </div>
         )}
       </div>

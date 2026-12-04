@@ -114,3 +114,37 @@ test("Overpass: فشل كل الخوادم ⇒ سبب كل خادم في الت�
     assert.match(r.status.detail!, /d\.example:/);
   }
 });
+
+test("Overpass: 406 وصفحة HTML بحالة 200 تُشرح بدقة، والخادم يرسل User-Agent معرِّفًا", async () => {
+  process.env.OVERPASS_URLS = "https://e.example/api/interpreter,https://f.example/api/interpreter";
+  const { fetchOsm } = await import("../src/lib/providers/osm.ts");
+  const uas: (string | null)[] = [];
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    uas.push(new Headers(init?.headers).get("user-agent"));
+    const host = new URL(String(url)).host;
+    if (host === "e.example") return new Response("Not Acceptable", { status: 406 });
+    return new Response("<!doctype html><html><head><title>Making sure you're not a bot!</title></head><body>Anubis</body></html>", { status: 200 });
+  }) as typeof fetch;
+  const r = await fetchOsm(cafe, { lat: 26.4, lng: 50.1 }, 500);
+  assert.equal(r.ok, false);
+  assert.ok(uas.every((u) => u?.startsWith("MANARAH/")));
+  if (!r.ok) {
+    assert.match(r.status.detail!, /e\.example: HTTP 406 Not Acceptable/);
+    assert.match(r.status.detail!, /f\.example: HTTP 200 — استجابة ليست JSON \(صفحة HTML: تحقق من البرامج الآلية\)/);
+    assert.equal(r.attempts[1].detail, "عنوان الصفحة: Making sure you're not a bot!");
+  }
+});
+
+test("OSM من المتصفح: يستخدم الخوادم الافتراضية دون User-Agent مخصص ويعيد السجلات", async () => {
+  const { runOverpass, DEFAULT_OVERPASS, osmQueries } = await import("../src/lib/providers/overpassCore.ts");
+  const hits: string[] = [];
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    hits.push(new URL(String(url)).host);
+    assert.equal(new Headers(init?.headers).get("user-agent"), null);
+    return new Response(JSON.stringify({ elements: [{ type: "node", id: 1, lat: 24.7001, lon: 46.6001, tags: { amenity: "cafe", name: "x" } }] }), { status: 200 });
+  }) as typeof fetch;
+  const r = await runOverpass({ servers: DEFAULT_OVERPASS, via: "browser" }, cafe, { lat: 24.7, lng: 46.6 }, 800);
+  assert.equal(r.ok, true);
+  assert.deepEqual(hits, ["overpass-api.de"]);
+  assert.equal(osmQueries([]).length, 3);
+});

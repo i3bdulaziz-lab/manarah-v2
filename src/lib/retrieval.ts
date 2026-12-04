@@ -1,11 +1,12 @@
 "use client";
-// منسّق جلب البيانات: Google (خادم) ← Google (متصفح) ← OpenStreetMap.
+// منسّق جلب البيانات: Google (خادم) ← Google (متصفح) ← OpenStreetMap (المتصفح ثم الخادم).
 // يتنقل للمصدر التالي فقط عند فشل فعلي، ويسجّل سبب كل فشل.
 import { activityById } from "./activities";
 import { setService } from "./connection";
 import { browserNearbyFetcher, browserPlacesAvailable } from "./providers/googleBrowser";
 import { GOOGLE_FIELDS, OSM_FIELDS, fromGoogle } from "./providers/normalize";
 import { googleBlock, noteGoogleFailure, skippedStatus, type GoogleChannel } from "./providers/googleGuard";
+import { fetchOsmBrowser } from "./providers/osmBrowser";
 import { STOP_STATES, executePlan, type PlanResult } from "./providers/plan";
 import { classifyFetchError, status } from "./status";
 import { computeStats } from "./stats";
@@ -99,14 +100,27 @@ export async function retrieve(study: Pick<Study, "center" | "radiusM" | "activi
   if (opts.pref !== "google") {
     opts.onStep?.("جارٍ جلب البيانات من OpenStreetMap");
     setService("osm", "loading");
+    // 1) من المتصفح مباشرة: عنوان IP المستخدم لا تحجبه خوادم Overpass (بخلاف عناوين Vercel/AWS)
+    const b = await fetchOsmBrowser(activity, study.center, study.radiusM);
+    if (b.ok) {
+      setService("osm", status(b.records.length ? "ok" : "empty", { code: `${b.server} — من المتصفح` }), { provider: `OpenStreetMap (Overpass — ${b.server}، من المتصفح)` });
+      return make("osm", b.records, b.queries);
+    }
+    // 2) احتياطًا من الخادم (قد ينجح مع خادم مخصص عبر OVERPASS_URLS)
+    opts.onStep?.("جارٍ المحاولة عبر خادم منارة");
     const r = await postJson<{ ok: true; records: PlaceRecord[]; queries: QueryLog[]; server?: string }>("/api/osm", base, opts.signal);
     if (r.ok) {
       const rr = r as { ok: true; records: PlaceRecord[]; queries: QueryLog[]; server?: string };
-      setService("osm", status(rr.records.length ? "ok" : "empty", { code: rr.server }), { provider: `OpenStreetMap (Overpass${rr.server ? ` — ${rr.server}` : ""})` });
+      setService("osm", status(rr.records.length ? "ok" : "empty", { code: rr.server }), { provider: `OpenStreetMap (Overpass${rr.server ? ` — ${rr.server}` : ""}، من الخادم)` });
       return make("osm", rr.records, rr.queries);
     }
-    failed.push({ provider: "osm", status: r.status });
-    setService("osm", r.status);
+    const st = status(r.status.state, {
+      code: `فشل OpenStreetMap من المتصفح ومن الخادم`,
+      detail: `المتصفح — ${b.status.detail ?? b.status.code ?? b.status.state} ‖ الخادم — ${r.status.detail ?? r.status.code ?? r.status.state}`.slice(0, 700),
+      retryAfterSec: r.status.retryAfterSec ?? b.status.retryAfterSec,
+    });
+    failed.push({ provider: "osm", status: st });
+    setService("osm", st);
   }
   return { failed };
 }
